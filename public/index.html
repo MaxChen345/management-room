@@ -83,6 +83,17 @@
       </div>
     </div>
 
+    <!-- Secondary confirmation overlay (above modals) -->
+    <div id="confirm-root" class="modal-backdrop confirm-backdrop hidden" role="alertdialog" aria-modal="true">
+      <div class="modal-dialog confirm-dialog">
+        <div class="modal-header">
+          <h2 id="confirm-title">再次確認</h2>
+          <button id="confirm-close" class="btn-icon" type="button" aria-label="關閉">✕</button>
+        </div>
+        <div id="confirm-body" class="modal-body"></div>
+      </div>
+    </div>
+
     <script type="module" src="/app.js"></script>
     <script type="module" src="/paper.js?v=2"></script>
   </body>

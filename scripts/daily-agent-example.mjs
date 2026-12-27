@@ -1,19 +1,22 @@
 /**
- * 步驟六：每日調查排程整合範例腳本
+ * 步驟六：每日觀察／調查排程整合範例腳本（預設草案確認模式）
  *
- * 示範如何遵守 Management Room 核心原則與 Actions 介面：
- *   1. 呼叫 listcardsforagent 讀取現行方針版本、對象期間與既有貼文 ID/URL（去重）
- *   2. 執行低頻只讀調查（由使用者替換 fetchExternalCandidates 實作）
- *   3. 呼叫 ingestcards 建卡（所有去重、上限規則與每日上限由伺服器端強制把關）
- *   4. 呼叫 recordinvestigation 寫入調查日誌（失敗時期間不推進）
- *   5. 僅在有新卡或重要通知時輸出通知摘要；無新卡不打擾
+ * 嚴格遵守交易方針 v1.2「新增前須先於對話確認」原則：
+ *   - 預設僅執行唯讀查詢（listcardsforagent）並輸出預計新增的草案摘要，絕不自動寫入網站。
+ *   - 必須在使用者於對話視窗確認內容後，明確加上 `--confirm-write` 或環境變數 `CONFIRM_WRITE=true`
+ *     才會呼叫寫入 Actions API（ingestcards / addnotice / recordinvestigation）。
  *
- * 使用方式：
- *   ROOM_URL="http://127.0.0.1:8787" ROOM_API_KEY="your-key" node scripts/daily-agent-example.mjs
+ * 預覽草案（安全、不寫入）：
+ *   ROOM_URL="https://management-room.maxchen345.workers.dev" node scripts/daily-agent-example.mjs
+ *
+ * 使用者確認後才執行寫入：
+ *   ROOM_URL="https://management-room.maxchen345.workers.dev" ROOM_API_KEY="your-key" node scripts/daily-agent-example.mjs --confirm-write
  */
 
 const ROOM_URL = (process.env.ROOM_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
 const ROOM_API_KEY = process.env.ROOM_API_KEY || '';
+const CONFIRMED_WRITE =
+  process.argv.includes('--confirm-write') || String(process.env.CONFIRM_WRITE || '').toLowerCase() === 'true';
 
 async function callAction(action, payload = null, method = 'POST') {
   const headers = { Accept: 'application/json' };
@@ -33,24 +36,24 @@ async function callAction(action, payload = null, method = 'POST') {
 }
 
 /**
- * 替換此函式為您的實際只讀資料來源（例如 RSS、公開 API、指定清單等）。
- * 注意：若遇到 HTTP 403 或登入牆，請直接回傳 { status: 'failed', error: '...' }，
- * 切勿連續重試或繞過風控。
+ * 替換此函式為您的實際唯讀盤面／回測資料來源。
+ * 若遇到 HTTP 403、API 中斷或資料缺漏，直接回傳 { status: 'failed', error: '...' }，
+ * 切勿連續重試或推進觀察期間。
  */
 async function fetchExternalCandidates({ sincePeriodEnd }) {
-  console.log(`範例來源：檢查自 ${sincePeriodEnd || '(首次)'} 以來的公開項目...`);
+  console.log(`唯讀掃描：檢查自 ${sincePeriodEnd || '(首次)'} 以來的盤面與策略訊號...`);
   return {
     status: 'completed',
     checkedCount: 0,
     candidates: [],
-    notes: '範例腳本空跑示範（請依主題串接實際只讀來源）。',
+    notes: '每日盤面巡檢範例（尚未串接即時資料源）。',
   };
 }
 
 async function main() {
   const today = new Date().toISOString().slice(0, 10);
 
-  // 1. 讀取現有狀態與去重清單
+  // 1. 唯讀取得目前策略清單與期間進度
   const agentState = await callAction('listcardsforagent', null, 'GET');
   const periodStart = agentState.last_completed_period_end || today;
   const periodEnd = today;
@@ -59,22 +62,42 @@ async function main() {
     `[Agent] 現行方針=${agentState.current_policy_version || '未初始化'} | 上次完成期間=${periodStart} | 今日剩餘額度=${agentState.remaining_daily_quota}`
   );
 
-  // 2. 執行低頻只讀調查
+  // 2. 執行唯讀觀察
   const survey = await fetchExternalCandidates({ sincePeriodEnd: agentState.last_completed_period_end });
+
+  // 3. 強制遵守「未經使用者確認前不自動寫入網站」原則
+  if (!CONFIRMED_WRITE) {
+    console.log('\n================ 待確認寫入草案（DRY-RUN，未寫入網站） ================');
+    console.log(
+      JSON.stringify(
+        {
+          period: `${periodStart} -> ${periodEnd}`,
+          status: survey.status,
+          checked_count: survey.checkedCount,
+          proposed_cards_count: survey.candidates.length,
+          proposed_cards: survey.candidates.map((c) => ({ title: c.title, category: c.category })),
+          notes: survey.notes,
+        },
+        null,
+        2
+      )
+    );
+    console.log('請先在對話視窗向使用者確認以上草案；經確認後加上 --confirm-write 才會真正寫入網站。');
+    console.log('======================================================================\n');
+    return;
+  }
 
   let createdCardsCount = 0;
   let createdNoticesCount = 0;
 
   if (survey.status === 'failed') {
-    // 失敗照實記錄通知，且 recordinvestigation 絕不推進期間
     await callAction('addnotice', {
       type: '調查失敗',
-      title: `每日調查失敗（${periodStart} ~ ${periodEnd}）`,
-      content: survey.error || '外部來源暫時無法存取，已停止重試並保留對象期間。',
+      title: `每日觀察失敗（${periodStart} ~ ${periodEnd}）`,
+      content: survey.error || '資料來源暫時無法存取，已停止重試並保留觀察期間。',
     });
     createdNoticesCount = 1;
   } else if (survey.candidates.length > 0 && agentState.remaining_daily_quota > 0) {
-    // 3. 寫入候選卡（去重、門檻、每日上限皆由伺服器強制執行）
     const ingestResult = await callAction('ingestcards', {
       cards: survey.candidates.map((c) => ({ ...c, report_date: today })),
     });
@@ -84,7 +107,6 @@ async function main() {
     );
   }
 
-  // 4. 記錄調查日誌（只有 status === 'completed' 時伺服器才會推進期間）
   const invResult = await callAction('recordinvestigation', {
     run_type: 'daily',
     period_start: periodStart,
@@ -96,14 +118,13 @@ async function main() {
     notes: survey.notes || '',
   });
 
-  // 5. 通知原則：有新卡或重要通知才打擾使用者
   if (createdCardsCount > 0 || createdNoticesCount > 0) {
     console.log(
-      `[NOTIFY USER] 管理空間有新動態：新增候選卡 ${createdCardsCount} 張、重要通知 ${createdNoticesCount} 則。請前往 ${ROOM_URL} 檢視決策。`
+      `[NOTIFY USER] 管理室已寫入確認後內容：新增策略卡 ${createdCardsCount} 張、風控通知 ${createdNoticesCount} 則。請前往 ${ROOM_URL} 檢視。`
     );
   } else {
     console.log(
-      `[SILENT] 無新候選卡與重要通知，不打擾使用者（期間推進=${invResult.investigation.period_advanced}）。`
+      `[DONE] 已寫入觀察日誌（期間推進=${invResult.investigation.period_advanced}）。`
     );
   }
 }

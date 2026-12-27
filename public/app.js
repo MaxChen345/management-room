@@ -133,6 +133,53 @@ function showToast(message, type = 'default') {
   setTimeout(() => el.remove(), 4200);
 }
 
+/**
+ * Secondary confirmation dialog required before any write/add action on the site.
+ * @returns {Promise<boolean>}
+ */
+function confirmAction({ title = '再次確認寫入', description = '請確認以下預計寫入網站的內容無誤：', rows = [], confirmLabel = '確認送出', danger = false }) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('confirm-root');
+    const titleEl = document.getElementById('confirm-title');
+    const bodyEl = document.getElementById('confirm-body');
+    const closeBtn = document.getElementById('confirm-close');
+
+    titleEl.textContent = title;
+    const rowsHtml = rows
+      .filter(([, val]) => val !== undefined && val !== null && String(val).trim() !== '')
+      .map(
+        ([k, v]) =>
+          `<div class="confirm-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(String(v).slice(0, 140))}${String(v).length > 140 ? '…' : ''}</span></div>`
+      )
+      .join('');
+
+    bodyEl.innerHTML = `
+      <p class="panel-desc" style="margin-bottom:4px">${escapeHtml(description)}</p>
+      <div class="confirm-summary">${rowsHtml || '<div class="confirm-row"><span>操作</span><span>確認執行此寫入動作</span></div>'}</div>
+      <div class="confirm-actions">
+        <button id="confirm-cancel-btn" class="btn btn-secondary" type="button">取消返回</button>
+        <button id="confirm-ok-btn" class="btn ${danger ? 'btn-warn' : 'btn-primary'}" type="button">${escapeHtml(confirmLabel)}</button>
+      </div>
+    `;
+
+    const cleanup = (result) => {
+      root.classList.add('hidden');
+      closeBtn.onclick = null;
+      root.onclick = null;
+      resolve(result);
+    };
+
+    closeBtn.onclick = () => cleanup(false);
+    root.onclick = (e) => {
+      if (e.target === root) cleanup(false);
+    };
+    document.getElementById('confirm-cancel-btn').onclick = () => cleanup(false);
+    document.getElementById('confirm-ok-btn').onclick = () => cleanup(true);
+
+    root.classList.remove('hidden');
+  });
+}
+
 // ---------------- API Client ----------------
 
 function getApiBase() {
@@ -1020,6 +1067,17 @@ function bindCardHandlers(card) {
     }
     const reason = document.getElementById(`reason-${card.id}`)?.value.trim() || '';
     const recheckTiming = document.getElementById(`recheck-${card.id}`)?.value.trim() || '';
+    const ok = await confirmAction({
+      title: `再次確認策略決策：#${card.card_no}`,
+      rows: [
+        ['策略名稱', card.title],
+        ['決策狀態', decision],
+        ['決策理由', reason || '（未填寫）'],
+        ['重審時機', decision === '保留' ? recheckTiming || '（必填，未填）' : '—'],
+      ],
+      confirmLabel: `確認更新為「${decision}」`,
+    });
+    if (!ok) return;
     try {
       await callAction('decidecard', {
         card_id: card.id,
@@ -1035,7 +1093,18 @@ function bindCardHandlers(card) {
   });
 
   document.getElementById(`delete-card-${card.id}`)?.addEventListener('click', async () => {
-    if (!confirm(`確定要刪除誤建卡片 #${card.card_no}「${card.title}」嗎？此動作無法復原。`)) return;
+    const ok = await confirmAction({
+      title: `再次確認刪除卡片 #${card.card_no}`,
+      description: '此操作將永久移除該策略卡且無法復原，請再次確認：',
+      rows: [
+        ['卡片編號', `#${card.card_no}`],
+        ['策略名稱', card.title],
+        ['目前狀態', card.status],
+      ],
+      confirmLabel: '確認永久刪除',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await callAction('deletecard', { card_id: card.id });
       showToast(`已刪除卡片 #${card.card_no}`, 'success');
@@ -1046,16 +1115,30 @@ function bindCardHandlers(card) {
   });
 
   const saveProgress = async (markReflected) => {
+    const verifyText = document.getElementById(`verify-${card.id}`)?.value || '';
+    const f7 = document.getElementById(`f7-status-${card.id}`)?.value || '待追蹤';
+    const f14 = document.getElementById(`f14-status-${card.id}`)?.value || '待追蹤';
+    const ok = await confirmAction({
+      title: markReflected ? `再次確認標記「已反映」：#${card.card_no}` : `再次確認儲存實測紀錄：#${card.card_no}`,
+      rows: [
+        ['策略名稱', card.title],
+        ['目標狀態', markReflected ? '已反映（實測驗證通過）' : `維持「${card.status}」`],
+        ['驗證結果摘要', verifyText.trim() || '（未填寫）'],
+        ['第 7 / 14 天追蹤', `${f7} / ${f14}`],
+      ],
+      confirmLabel: markReflected ? '確認標記「已反映」' : '確認儲存紀錄',
+    });
+    if (!ok) return;
     try {
       await callAction('updatecardprogress', {
         card_id: card.id,
         mark_reflected: markReflected,
         modification_plan: document.getElementById(`mod-plan-${card.id}`)?.value || '',
         rollback_plan: document.getElementById(`rollback-${card.id}`)?.value || '',
-        post_adoption_verification: document.getElementById(`verify-${card.id}`)?.value || '',
-        followup_7d_status: document.getElementById(`f7-status-${card.id}`)?.value || '待追蹤',
+        post_adoption_verification: verifyText,
+        followup_7d_status: f7,
         followup_7d_note: document.getElementById(`f7-note-${card.id}`)?.value || '',
-        followup_14d_status: document.getElementById(`f14-status-${card.id}`)?.value || '待追蹤',
+        followup_14d_status: f14,
         followup_14d_note: document.getElementById(`f14-note-${card.id}`)?.value || '',
       });
       showToast(
@@ -1156,13 +1239,22 @@ function renderNoticesTab(root) {
 
   document.getElementById('form-add-notice')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const type = document.getElementById('notice-type').value;
+    const title = document.getElementById('notice-title').value.trim();
+    const related_url = document.getElementById('notice-url').value.trim();
+    const content = document.getElementById('notice-content').value.trim();
+    const ok = await confirmAction({
+      title: '再次確認發布風控通知',
+      rows: [
+        ['通知類型', type],
+        ['標題', title || '（無標題）'],
+        ['內容摘要', content],
+      ],
+      confirmLabel: '確認發布通知',
+    });
+    if (!ok) return;
     try {
-      await callAction('addnotice', {
-        type: document.getElementById('notice-type').value,
-        title: document.getElementById('notice-title').value.trim(),
-        related_url: document.getElementById('notice-url').value.trim(),
-        content: document.getElementById('notice-content').value.trim(),
-      });
+      await callAction('addnotice', { type, title, related_url, content });
       showToast('已新增風控通知', 'success');
       await refreshState();
     } catch (err) {
@@ -1174,6 +1266,15 @@ function renderNoticesTab(root) {
     btn.addEventListener('click', async () => {
       const id = Number(btn.dataset.ackId);
       const note = document.getElementById(`ack-note-${id}`)?.value.trim() || '';
+      const ok = await confirmAction({
+        title: `再次確認歸檔通知 #${id}`,
+        rows: [
+          ['通知編號', `#${id}`],
+          ['處理備註', note || '（無）'],
+        ],
+        confirmLabel: '確認標記已確認',
+      });
+      if (!ok) return;
       try {
         await callAction('acknotice', { notice_id: id, acknowledged: true, ack_note: note });
         showToast(`通知 #${id} 已確認`, 'success');
@@ -1306,17 +1407,30 @@ function renderInvestigationsTab(root) {
 
   document.getElementById('form-record-inv')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const payload = {
+      run_type: document.getElementById('inv-type').value,
+      period_start: document.getElementById('inv-start').value,
+      period_end: document.getElementById('inv-end').value,
+      status: document.getElementById('inv-status').value,
+      checked_count: Number(document.getElementById('inv-checked').value) || 0,
+      created_cards_count: Number(document.getElementById('inv-cards').value) || 0,
+      created_notices_count: Number(document.getElementById('inv-notices').value) || 0,
+      notes: document.getElementById('inv-notes').value.trim(),
+    };
+    const ok = await confirmAction({
+      title: '再次確認寫入觀察／回測日誌',
+      rows: [
+        ['紀錄類型', payload.run_type],
+        ['觀察期間', `${payload.period_start} → ${payload.period_end}`],
+        ['完成狀態', `${payload.status}（${payload.status === 'completed' ? '將推進觀察期間' : '不推進期間'}）`],
+        ['檢視／建卡／通知', `${payload.checked_count} / ${payload.created_cards_count} / ${payload.created_notices_count}`],
+        ['摘要備註', payload.notes || '（無）'],
+      ],
+      confirmLabel: '確認寫入日誌',
+    });
+    if (!ok) return;
     try {
-      const res = await callAction('recordinvestigation', {
-        run_type: document.getElementById('inv-type').value,
-        period_start: document.getElementById('inv-start').value,
-        period_end: document.getElementById('inv-end').value,
-        status: document.getElementById('inv-status').value,
-        checked_count: Number(document.getElementById('inv-checked').value) || 0,
-        created_cards_count: Number(document.getElementById('inv-cards').value) || 0,
-        created_notices_count: Number(document.getElementById('inv-notices').value) || 0,
-        notes: document.getElementById('inv-notes').value.trim(),
-      });
+      const res = await callAction('recordinvestigation', payload);
       showToast(
         res.investigation.period_advanced
           ? '觀察日誌已記錄，期間已推進'
@@ -1464,13 +1578,26 @@ function renderReviewTab(root) {
   root.querySelectorAll('[data-save-followup]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = Number(btn.dataset.saveFollowup);
+      const f7s = document.getElementById(`wr-f7-st-${id}`).value;
+      const f7n = document.getElementById(`wr-f7-nt-${id}`).value.trim();
+      const f14s = document.getElementById(`wr-f14-st-${id}`).value;
+      const f14n = document.getElementById(`wr-f14-nt-${id}`).value.trim();
+      const ok = await confirmAction({
+        title: '再次確認更新第 7／14 天實測追蹤',
+        rows: [
+          ['第 7 天狀態', `${f7s}${f7n ? `（${f7n}）` : ''}`],
+          ['第 14 天狀態', `${f14s}${f14n ? `（${f14n}）` : ''}`],
+        ],
+        confirmLabel: '確認儲存追蹤',
+      });
+      if (!ok) return;
       try {
         await callAction('updatecardprogress', {
           card_id: id,
-          followup_7d_status: document.getElementById(`wr-f7-st-${id}`).value,
-          followup_7d_note: document.getElementById(`wr-f7-nt-${id}`).value.trim(),
-          followup_14d_status: document.getElementById(`wr-f14-st-${id}`).value,
-          followup_14d_note: document.getElementById(`wr-f14-nt-${id}`).value.trim(),
+          followup_7d_status: f7s,
+          followup_7d_note: f7n,
+          followup_14d_status: f14s,
+          followup_14d_note: f14n,
         });
         showToast('已更新實測追蹤紀錄', 'success');
         await refreshState();
@@ -1483,6 +1610,16 @@ function renderReviewTab(root) {
   document.getElementById('btn-log-weekly')?.addEventListener('click', async () => {
     const today = todayStr();
     const weekAgo = new Date(Date.now() - 6 * 86400 * 1000).toISOString().slice(0, 10);
+    const notes = `每週策略復盤彙總：總策略卡 ${wr.total_cards}、採用(含已反映) ${wr.adopted_total}、保留 ${wr.status_counts['保留']}、跳過 ${wr.status_counts['跳過']}。`;
+    const ok = await confirmAction({
+      title: '再次確認寫入本週策略復盤紀錄',
+      rows: [
+        ['復盤期間', `${weekAgo} → ${today}`],
+        ['彙總摘要', notes],
+      ],
+      confirmLabel: '確認寫入復盤',
+    });
+    if (!ok) return;
     try {
       await callAction('recordinvestigation', {
         run_type: 'weekly',
@@ -1492,7 +1629,7 @@ function renderReviewTab(root) {
         checked_count: wr.total_cards,
         created_cards_count: 0,
         created_notices_count: 0,
-        notes: `每週策略復盤彙總：總策略卡 ${wr.total_cards}、採用(含已反映) ${wr.adopted_total}、保留 ${wr.status_counts['保留']}、跳過 ${wr.status_counts['跳過']}。`,
+        notes,
       });
       showToast('已將本週復盤寫入觀察日誌', 'success');
       await refreshState();
@@ -1588,17 +1725,30 @@ function renderPolicyTab(root) {
 
     document.getElementById('form-update-policy')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const payload = {
+        version: document.getElementById('pol-version').value.trim(),
+        effective_date: document.getElementById('pol-date').value,
+        change_summary: document.getElementById('pol-summary').value.trim(),
+        content: document.getElementById('pol-content').value,
+        room_name: document.getElementById('pol-room-name').value.trim(),
+        room_theme: document.getElementById('pol-room-theme').value.trim(),
+        daily_cap: Number(document.getElementById('pol-daily-cap').value) || 5,
+        score_threshold: Number(document.getElementById('pol-threshold').value) || 60,
+      };
+      const ok = await confirmAction({
+        title: `再次確認發布交易方針 ${payload.version}`,
+        rows: [
+          ['新版本號', payload.version],
+          ['生效日期', payload.effective_date],
+          ['空間名稱', payload.room_name],
+          ['每日上限 / 門檻', `${payload.daily_cap} 張 / ${payload.score_threshold} 分`],
+          ['變更摘要', payload.change_summary || '（未填寫）'],
+        ],
+        confirmLabel: `確認發布 ${payload.version}`,
+      });
+      if (!ok) return;
       try {
-        await callAction('updatepolicy', {
-          version: document.getElementById('pol-version').value.trim(),
-          effective_date: document.getElementById('pol-date').value,
-          change_summary: document.getElementById('pol-summary').value.trim(),
-          content: document.getElementById('pol-content').value,
-          room_name: document.getElementById('pol-room-name').value.trim(),
-          room_theme: document.getElementById('pol-room-theme').value.trim(),
-          daily_cap: Number(document.getElementById('pol-daily-cap').value) || 5,
-          score_threshold: Number(document.getElementById('pol-threshold').value) || 60,
-        });
+        await callAction('updatepolicy', payload);
         appState.policyEditing = false;
         showToast('交易方針新版本已發布', 'success');
         await refreshState();
@@ -1980,6 +2130,19 @@ function openIngestCardModal() {
       verification_status: document.getElementById('ic-vstatus').value.trim(),
       verification_method: document.getElementById('ic-vmethod').value.trim(),
     };
+
+    const ok = await confirmAction({
+      title: '再次確認新增策略卡',
+      rows: [
+        ['策略標題', cardPayload.title],
+        ['分類 / 紀錄日', `${cardPayload.category} / ${cardPayload.report_date}`],
+        ['影響層面', locs.length ? locs.join('、') : '（未勾選）'],
+        ['策略代碼', cardPayload.source_post_id || '（未填）'],
+        ['手動覆寫 (manual)', manual ? '是（繞過每日上限與門檻）' : '否（套用系統強制規則）'],
+      ],
+      confirmLabel: '確認新增策略卡',
+    });
+    if (!ok) return;
 
     try {
       const res = await callAction('ingestcards', { manual, cards: [cardPayload] });

@@ -981,6 +981,57 @@ pre.code-block {
   overflow-y: auto;
 }
 
+.confirm-backdrop {
+  z-index: 90;
+  background: rgba(26, 25, 22, 0.62);
+}
+
+.confirm-dialog {
+  width: min(520px, 100%);
+}
+
+.confirm-summary {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin: 12px 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.confirm-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--surface-inset);
+  padding-bottom: 5px;
+}
+
+.confirm-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.confirm-row span:first-child {
+  color: var(--ink-secondary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.confirm-row span:last-child {
+  text-align: right;
+  word-break: break-word;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Toast */
 .toast-container {
   position: fixed;
