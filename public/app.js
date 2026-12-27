@@ -249,9 +249,9 @@ async function refreshState({ silent = false } = {}) {
       renderHeader();
       document.getElementById('view-root').innerHTML = `
         <div class="panel">
-          <h3>需要管理員 API Key 才能存取此策略管理室</h3>
-          <p class="panel-desc">請點擊右上角「驗證狀態」輸入您的 <code>ADMIN_API_KEY</code>。</p>
-          <button id="btn-open-auth-inline" class="btn btn-primary" type="button">輸入 API Key</button>
+          <h3>需要管理員登入才能存取此策略管理室</h3>
+          <p class="panel-desc">請點擊右上角「管理員登入」輸入管理員密碼。</p>
+          <button id="btn-open-auth-inline" class="btn btn-primary" type="button">前往登入</button>
         </div>`;
       document.getElementById('btn-open-auth-inline')?.addEventListener('click', openAuthModal);
     } else if (!silent) {
@@ -304,7 +304,7 @@ function renderHeader() {
   const hasKey = Boolean(getApiKey());
   if (h?.auth_required) {
     dot.className = `status-dot ${hasKey ? 'ok' : 'warn'}`;
-    label.textContent = hasKey ? '已設定 API Key' : '需輸入 API Key';
+    label.textContent = hasKey ? '管理員已登入' : '管理員登入';
   } else {
     dot.className = 'status-dot ok';
     label.textContent = h?.runtime === 'node-local-sqlite' ? '本機開發模式' : '開放寫入模式';
@@ -1840,25 +1840,20 @@ function closeModal() {
 
 function openAuthModal() {
   const currentKey = getApiKey();
-  const currentBase = getApiBase();
   openModal(
-    '連線與 API Key 設定',
+    '管理員登入',
     `
     <p class="panel-desc" style="margin-bottom:14px">
-      請填入您在 Cloudflare 設定的 <code>ADMIN_API_KEY</code> 以解鎖策略決策、新增卡片與紀錄編輯（僅儲存於本機瀏覽器 <code>localStorage</code>）。
+      請輸入管理員密碼以解鎖策略決策、新增卡片與紀錄編輯（所有寫入均已啟用二次確認視窗）。
     </p>
     <form id="form-auth">
       <div class="field">
-        <label for="input-api-key">ADMIN_API_KEY</label>
-        <input id="input-api-key" type="password" value="${escapeHtml(currentKey)}" placeholder="輸入管理員 API Key" />
-      </div>
-      <div class="field" style="margin-top:12px">
-        <label for="input-api-base">遠端 API Base URL（選填，預設使用目前同源網域）</label>
-        <input id="input-api-base" type="url" value="${escapeHtml(currentBase)}" placeholder="留空表示同源" />
+        <label for="input-api-key">管理員密碼</label>
+        <input id="input-api-key" type="password" value="${escapeHtml(currentKey)}" placeholder="輸入管理員密碼" autocomplete="current-password" />
       </div>
       <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
-        <button id="btn-clear-auth" class="btn btn-ghost" type="button">清除設定</button>
-        <button class="btn btn-primary" type="submit">儲存並重新連線</button>
+        <button id="btn-clear-auth" class="btn btn-ghost" type="button">登出</button>
+        <button class="btn btn-primary" type="submit">登入</button>
       </div>
     </form>
   `
@@ -1868,61 +1863,19 @@ function openAuthModal() {
     localStorage.removeItem(STORAGE_API_KEY);
     localStorage.removeItem(STORAGE_API_BASE);
     closeModal();
-    showToast('已清除 API 設定', 'success');
+    showToast('已登出管理員模式', 'success');
     await refreshState();
   });
 
   document.getElementById('form-auth')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const key = document.getElementById('input-api-key').value.trim();
-    const base = document.getElementById('input-api-base').value.trim();
     if (key) localStorage.setItem(STORAGE_API_KEY, key);
     else localStorage.removeItem(STORAGE_API_KEY);
-    if (base) localStorage.setItem(STORAGE_API_BASE, base);
-    else localStorage.removeItem(STORAGE_API_BASE);
     closeModal();
-    showToast('API Key 已儲存', 'success');
+    showToast(key ? '管理員已登入' : '已登出管理員模式', 'success');
     await refreshState();
   });
-}
-
-function openApiGuideModal() {
-  const origin = getApiBase() || window.location.origin;
-  const audit = appState.data?.recent_audit || [];
-  const sampleBody = JSON.stringify({
-    run_type: 'daily',
-    period_start: todayStr(),
-    period_end: todayStr(),
-    status: 'completed',
-    checked_count: 3,
-    created_cards_count: 0,
-    created_notices_count: 0,
-    notes: 'MGC/SIL/MNQ 每日盤面巡檢完成',
-  });
-  const curlInv = `curl -s -X POST "${origin}/api/actions/recordinvestigation" -H "Content-Type: application/json" -H "Authorization: Bearer YOUR_API_KEY" -d ${JSON.stringify(sampleBody)}`;
-
-  openModal(
-    'Actions API 與回測／排程整合指南',
-    `
-    <p class="panel-desc" style="margin-bottom:12px">
-      回測腳本、盤面監控或每日排程皆可透過 Actions API 寫入新策略卡、風控通知或每日觀察日誌。
-    </p>
-    <h4>1. 讀取目前策略清單與觀察進度</h4>
-    <pre class="code-block">curl -s "${escapeHtml(origin)}/api/actions/listcardsforagent"</pre>
-
-    <h4>2. 寫入每日盤面觀察日誌（recordinvestigation）</h4>
-    <pre class="code-block">${escapeHtml(curlInv)}</pre>
-
-    <h4>最近 Action 稽核紀錄</h4>
-    ${
-      audit.length === 0
-        ? '<p style="color:var(--ink-muted)">尚無紀錄</p>'
-        : `<ul style="padding-left:18px;font-size:12.5px">
-            ${audit.slice(0, 10).map((a) => `<li><code>${escapeHtml(a.action_name)}</code> — ${escapeHtml(a.summary)} <span style="color:var(--ink-muted)">(${formatDateTime(a.created_at)})</span></li>`).join('')}
-          </ul>`
-    }
-  `
-  );
 }
 
 function openIngestCardModal() {
@@ -2173,7 +2126,6 @@ function init() {
   });
 
   document.getElementById('btn-auth').addEventListener('click', openAuthModal);
-  document.getElementById('btn-api-guide').addEventListener('click', openApiGuideModal);
   document.getElementById('btn-new-card').addEventListener('click', openIngestCardModal);
   document.getElementById('modal-close').addEventListener('click', closeModal);
   document.getElementById('modal-root').addEventListener('click', (e) => {
