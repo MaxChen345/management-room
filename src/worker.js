@@ -1,5 +1,6 @@
 import { createD1Adapter } from './db/d1-adapter.js';
 import { handleApiRequest } from './core/http.js';
+import { handlePaperRequest } from './core/paper.js';
 
 export default {
   async fetch(request, env) {
@@ -17,10 +18,11 @@ export default {
         );
       }
       const db = createD1Adapter(env.DB);
+      const paperRes = await handlePaperRequest(request, { db, env });
+      if (paperRes) return paperRes;
       return handleApiRequest(request, { db, env, runtime: 'cloudflare-workers' });
     }
 
-    // Serve static frontend via Cloudflare Workers Assets binding
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }
