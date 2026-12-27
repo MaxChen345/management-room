@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store

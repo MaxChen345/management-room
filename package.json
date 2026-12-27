@@ -1,0 +1,21 @@
+{
+  "name": "management-room",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Management Room — 可重用的候選卡管理空間（Cloudflare Workers + D1 SQLite + Actions API）",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:local": "node --experimental-sqlite src/local-server.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply management-room-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply management-room-db --remote",
+    "test": "node --experimental-sqlite --test tests/actions.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
