@@ -41,51 +41,51 @@ import v14_plus as V14
 NY = ZoneInfo("America/New_York")
 TPE = ZoneInfo("Asia/Taipei")
 
-# Hyperliquid HIP-3 (xyz DEX) TradFi perpetuals: 24/7 globally accessible, fractional sizing
+# Hyperliquid HIP-3 (xyz DEX) real-time 1H feeds + CME Micro Futures fixed commission model
 HL_SPECS = {
     "Gold": dict(
         symbol="Gold",
         zh_name="黃金",
-        exchange="Hyperliquid",
+        exchange="CME微期貨費率 / HL報價",
         ticker="xyz:GOLD",
         sz_decimals=4,
         price_decimals=1,
         tick=0.10,
-        maker_fee=0.0002,
-        taker_fee=0.00045,
+        cme_comm=1.50,
+        cme_mult=10.0,
         mult=1.0,
         comm=0.0,
-        fee=0.00045,
+        fee=0.0,
         max_leverage=10.0,
     ),
     "Silver": dict(
         symbol="Silver",
         zh_name="白銀",
-        exchange="Hyperliquid",
+        exchange="CME微期貨費率 / HL報價",
         ticker="xyz:SILVER",
         sz_decimals=2,
         price_decimals=3,
         tick=0.005,
-        maker_fee=0.0002,
-        taker_fee=0.00045,
+        cme_comm=1.50,
+        cme_mult=1000.0,
         mult=1.0,
         comm=0.0,
-        fee=0.00045,
+        fee=0.0,
         max_leverage=10.0,
     ),
     "Nasdaq": dict(
         symbol="Nasdaq",
         zh_name="納斯達克 100",
-        exchange="Hyperliquid",
+        exchange="CME微期貨費率 / HL報價",
         ticker="xyz:XYZ100",
         sz_decimals=4,
         price_decimals=1,
-        tick=0.50,
-        maker_fee=0.0002,
-        taker_fee=0.00045,
+        tick=0.25,
+        cme_comm=1.20,
+        cme_mult=2.0,
         mult=1.0,
         comm=0.0,
-        fee=0.00045,
+        fee=0.0,
         max_leverage=10.0,
     ),
 }
@@ -315,19 +315,18 @@ def manage_with_live_state(A, pool, ei, side, entry, stop, end, mode, tg, tp_fro
 
 
 def calc_perp_r(fills, side, entry, risk, spec, entry_is_maker):
-    """Compute realistic Hyperliquid perp R after maker/taker fees + 1-tick exit slippage."""
+    """Compute realistic CME Micro Futures fixed-commission R + 1-tick exit slippage (identical to v14_plus.py)."""
     s = side
     tick = spec["tick"]
     gross = 0.0
     cost = 0.0
-    entry_fee_rate = spec["maker_fee"] if entry_is_maker else spec["taker_fee"]
+    comm_per_unit = spec["cme_comm"] / spec["cme_mult"]
     for frac, px_s, _, is_maker in fills:
         px = px_s * s
-        slip = 0.0 if is_maker else tick
+        slip = 0.0 if (entry_is_maker and is_maker) else tick
         exit_px = px - s * slip
         gross += frac * s * (exit_px - entry)
-        exit_fee_rate = spec["maker_fee"] if is_maker else spec["taker_fee"]
-        cost += frac * (entry_fee_rate * entry + exit_fee_rate * px)
+        cost += frac * comm_per_unit
     return float((gross - cost) / risk), float(cost / risk)
 
 
@@ -774,6 +773,7 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
     # Size active open positions & pending orders using current equity
     sized_open = []
     total_unrealized_usd = 0.0
+    total_open_realized_usd = 0.0
     total_open_risk_usd = 0.0
     for p in scoped_open:
         spec = HL_SPECS[p["symbol"]]
@@ -781,6 +781,7 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
         unr_usd = risk_usd * p["unrealized_R"]
         real_usd = risk_usd * p["realized_R"]
         total_unrealized_usd += unr_usd
+        total_open_realized_usd += real_usd
         if not p["be_armed"]:
             total_open_risk_usd += risk_usd * p["rem_frac"]
         sized_open.append(
@@ -813,7 +814,7 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
     gross_win = sum(t["pnl_usd"] for t in wins)
     gross_loss = abs(sum(t["pnl_usd"] for t in losses))
     pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0)
-    net_equity = eq + total_unrealized_usd
+    net_equity = eq + total_open_realized_usd + total_unrealized_usd
 
     by_engine = {}
     for eng in ("E1", "E2"):
@@ -840,7 +841,7 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
     summary = dict(
         init_capital=round(init_capital, 2),
         risk_pct=round(risk_pct * 100, 2),
-        realized_equity=round(eq, 2),
+        realized_equity=round(eq + total_open_realized_usd, 2),
         unrealized_pnl_usd=round(total_unrealized_usd, 2),
         net_equity=round(net_equity, 2),
         total_pnl_usd=round(net_equity - init_capital, 2),
@@ -898,7 +899,7 @@ def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27"
     return dict(
         version="v14-plus-2atr",
         strategy_label="v14 強化版（第一套 2 倍箱體上限＋獨立風險槽）",
-        data_source="Hyperliquid HIP-3 永續合約（xyz:GOLD / xyz:SILVER / xyz:XYZ100）",
+        data_source="Hyperliquid 即時 1H 報價（黃金／白銀／納指）｜CME 微型期貨固定手續費",
         updated_at=now_utc.isoformat(),
         updated_at_tpe=now_utc.astimezone(TPE).strftime("%Y-%m-%d %H:%M:%S"),
         updated_at_ny=now_utc.astimezone(NY).strftime("%Y-%m-%d %H:%M:%S"),
