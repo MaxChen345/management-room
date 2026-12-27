@@ -11,7 +11,7 @@ export const DECISION_STATUSES = ['未確認', '採用', '諮詢', '保留', '�
 export const NOTICE_TYPES = ['功能廢止', '價格變更', '故障', '安全', '調查失敗'];
 export const INVESTIGATION_STATUSES = ['completed', 'partial', 'failed'];
 export const INVESTIGATION_RUN_TYPES = ['daily', 'weekly', 'manual'];
-export const TARGET_LOCATION_OPTIONS = ['記憶', '技能', '排程', '操作流程'];
+export const TARGET_LOCATION_OPTIONS = ['引擎規則', '風控與口數', '進出場執行', '排程與串接'];
 export const FOLLOWUP_STATUSES = ['待追蹤', '有效', '部分有效', '無效', '已撤回', '無法確認'];
 
 export const SCORE_LIMITS = {

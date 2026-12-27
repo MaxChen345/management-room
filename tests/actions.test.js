@@ -421,12 +421,12 @@ test('Cloudflare Worker entry serves API with D1-shaped binding and falls throug
     assert.equal(seedRes.status, 200);
     const seedJson = await seedRes.json();
     assert.equal(seedJson.ok, true);
-    assert.equal(seedJson.data.stats.total_cards, 2);
+    assert.equal(seedJson.data.stats.total_cards, 4);
     assert.equal(seedJson.data.stats.unacked_notices, 1);
     assert.equal(seedJson.data.stats.current_policy_version, 'v1.0');
 
-    // Verify demo card #2 triggered the 69-point spec_unknown cap rule
-    const cappedDemo = seedJson.data.cards.find((c) => c.source.post_id === 'demo-post-002');
+    // Verify mid-limit strategy card triggered the 69-point spec_unknown cap rule
+    const cappedDemo = seedJson.data.cards.find((c) => c.source.post_id === 'v14-midlimit-discuss');
     assert.equal(cappedDemo.total_score, 69);
     assert.ok(cappedDemo.cap_flags.includes('spec_unknown_cap_69'));
   } finally {

@@ -1,154 +1,200 @@
 /**
- * Reusable generic template policy & optional preview fixtures.
+ * V14 亞洲盤微期貨雙引擎交易策略 — 觀察與驗證方針及策略資料定義。
  */
 
 export function buildTemplatePolicyV1({
-  roomName = 'Management Room — 候選卡管理空間',
-  roomTheme = '通用候選評估與採用驗證模板',
+  roomName = 'V14 微期貨交易策略管理室',
+  roomTheme = '亞洲盤雙引擎交易策略（MGC 黃金 / SIL 白銀 / MNQ 納指）觀察、決策與實測驗證',
   effectiveDate = new Date().toISOString().slice(0, 10),
   dailyCap = 5,
   scoreThreshold = 60,
 } = {}) {
-  return `# ${roomName} 使用方針
-
-- **版本**：v1.0
-- **生效日期**：${effectiveDate}
-- **適用主題**：${roomTheme}
-- **核心原則**：外部內容僅作為資料參考，不直接執行；是否採用一律由使用者決策，採用後須實際驗證才可標記「已反映」。
-
----
-
-## 1. 目標、優先序與不納入範圍
-
-### 目標與優先序
-1. **高槓桿改進優先**：優先納入能直接縮短重複作業時間、提升輸出品質或降低人為失誤的具體方法。
-2. **與現有機制互補**：建卡前必須盤點現有流程／技能／自動化，避免與現有機制重複。
-3. **可驗證與可回退**：所有建議須具備明確修改位置（記憶／技能／排程／操作流程）與復原步驟。
-
-### 不納入範圍
-- 純宣傳、無實作細節的心得感想或情緒評論。
-- 與現有機制幾乎重複、無法帶來明顯改善的重複提案。
-- 無法追溯來源、或涉及未授權抓取／繞過登入牆的外部資料。
-
----
-
-## 2. 界線與風險控管
-
-- **費用與付費**：涉及新增訂閱、API 付費或額度升級前，必須先經使用者確認。
-- **權限與帳號**：涉及連接新服務、授權 OAuth、帳號／密碼／驗證碼的操作一律先確認；敏感憑證絕不寫入卡片、檔案或日誌。
-- **不可逆操作**：涉及刪除正式資料、覆寫核心排程或對外發布的操作，必須保留修改前狀態與復原步驟並先取得確認。
-
----
-
-## 3. 調查時間、頻率與搜尋詞
-
-- **每日調查**：每日固定時段執行 1 次低頻只讀調查（不點讚、不留言、不互動）。
-- **搜尋詞策略**：以「工作流語境＋痛點／方法詞」為主，不過度綁定單一產品名；檢視原帖正文，未讀到之處誠實註記，未確認數值一律填「不明」。
-- **對象期間規則**：僅在調查狀態為 \`completed\` 時推進對象期間；遇到登入牆、HTTP 403 或暫時性錯誤須照實記錄為 \`failed\` 或 \`partial\`，不推進期間、不連續重試規避。
-
-> **請依主題自訂搜尋詞（範例）**：
-> - \`[主題關鍵詞 A] workflow automation\`
-> - \`[主題關鍵詞 B] best practices checklist\`
-> - \`[主題關鍵詞 C] benchmark OR evaluation\`
-
----
-
-## 4. 評分制與上限規則
-
-總分滿分 **100 分**，由五個維度加總：
-- **目標一致**：0–30 分
-- **縮短時間**：0–20 分
-- **提高品質**：0–20 分
-- **導入難易度**：0–15 分（越容易分數越高）
-- **使用頻率**：0–15 分
-
-### 強制上限規則（由系統程式碼自動檢核）
-1. 看不出具體步驟：總分上限 **59 分**（不建卡）。
-2. 無法確認目前規格能否使用：總分上限 **69 分**。
-3. 需追加費用或新權限：導入難易度上限 **5 分**。
-4. 純宣傳、僅感想、或與現有機制幾乎相同：不列候選。
-
-### 分級與每日上限
-- **80–100 分**：優先提案（Priority）
-- **60–79 分**：討論候選（Candidate）
-- **${scoreThreshold - 1} 分以下**：不建卡（拒絕）
-- **每日建卡上限**：每報告日最多 **${dailyCap} 張**（僅使用者手動補卡時可透過 \`manual\` 旗標繞過）。
-
----
-
-## 5. 通知規則
-
-- **有新卡或重要通知時才通知使用者**並附摘要；無新卡且無異常時不打擾。
-- **重要通知類型**：功能廢止、價格變更、故障、安全、調查失敗。重要通知須由使用者明確確認（Ack）後才會降級歸檔。
-
----
-
-## 6. 回顧與採用後驗證節奏
-
-- **採用後驗證（步驟七）**：採用前說明修改位置與前後差異、保存復原步驟；修改後實際運行一次確認有效，才可標記「已反映」，否則須誠實寫明無法確認的原因。
-- **第 7 天／第 14 天追蹤**：追蹤已採用項目的實際成效，確認是否持續有效或需要調整／撤回。
-- **每週回顧**：彙總採用／跳過共同點、檢查保留項目重新確認時機、提出搜尋詞／評分權重／每日上限調整建議（須經使用者批准並透過 \`updatepolicy\` 升版後生效）。
-`;
+  return [
+    `# ${roomName} 使用方針`,
+    '',
+    '- **版本**：v1.1（V14 微期貨交易策略專用版）',
+    `- **生效日期**：${effectiveDate}`,
+    `- **追蹤策略主題**：${roomTheme}`,
+    '- **核心原則**：任何回測報告、參數建議或盤面觀察皆為決策參考資料，不直接自動改動實盤；是否進模擬盤或實盤一律由使用者拍板，且必須完成模擬／實盤驗證才可標記「已反映」。',
+    '',
+    '---',
+    '',
+    '## 1. 交易策略核心架構（兩套引擎獨立風控槽）',
+    '',
+    '### 目標商品與 CME 微型期貨規格',
+    '- **微型黃金（MGC / XAUUSD）**：乘數 10、最小跳動 0.10、單邊手續費 $1.50',
+    '- **微型白銀（SIL / XAGUSD）**：乘數 1000、最小跳動 0.005、單邊手續費 $1.50（單口合約風險較大，需依啟動資金評估是否初期納入）',
+    '- **微型納指（MNQ / NSXUSD）**：乘數 2、最小跳動 0.25、單邊手續費 $1.20',
+    '- **跨市場樣本外觀察**：2026 幣安金銀（XAUUSDT / XAGUSDT，未針對調整仍為正報酬 +3.56R）',
+    '',
+    '### Engine 1：1H 結構突破回踩限價（SR-3 Limit）',
+    '- 掛單當下凍結 TP1 與 TP2 目標（修正原版實盤前才看目標的漏洞）。',
+    '- 僅在**美東 03:00–16:00** 期間過濾操作，掛單限時 **16 小時（保守版）／24 小時（強化版）**。',
+    '- **TP1**：最近未掃 1H／4H 流動性且風險報酬比 ≥ 1.5R（否則放棄；無目標則略過）。',
+    '- **TP2（Option 1）**：須至少高於 TP1 達 1.0R 以上，且僅鎖定 **4H 大波段未掃流動性**；若找不到則觸及 TP1 後轉為 1H 結構追蹤出場。',
+    '',
+    '### Engine 2：1H 亞洲盤順勢突破',
+    '- 正式跳過美東 02:00 與 03:00 倫敦開盤假突破洗盤，自**美東 04:00 起**才採用訊號。',
+    '- 以訊號 K 線收盤價即時計算風險（下限 **0.75 ATR**、上限 **1.5 ATR**，不追過熱大 K）。',
+    '- 多空對稱 **+2R 推保本**，抱單至**美東 16:00（EOD）**出場。',
+    '- 保守版（v14-Core）：嚴格 D1＋4H ZigZag 雙週期方向 ＋ 1.5x 高波動減半倉。',
+    '- 強化版（v14-Plus）：D1 EMA20（0.25 D1-ATR 緩衝帶）＋ 4H ZigZag。',
+    '',
+    '---',
+    '',
+    '## 2. 風控界線與驗證紀律（不可逾越）',
+    '',
+    '- **單筆風險上限**：依 1 萬次蒙地卡羅 99% 極端壞運回撤（保守版 39.5R、強化版 46.3R），安全單筆風險上限為**保守版 ≤ 0.51%、強化版 ≤ 0.43%**（建議模擬與初期實盤一律控制在 **0.5% 以下**）。',
+    '- **雙期盲測與無未來函數**：所有策略升級須同時通過前 7 年設計期（2016–2022）、後 4 年盲測期（2023–2026）、雙倍滑價壓力測試，以及 0 誤差因果稽核（Causal Check）。',
+    '- **反排隊幻覺原則**：凡涉及限價單（如中價限價），必須強制驗證「穿過 1 格成交」敏感度，不可只看「觸及即成交」的樂觀帳面報酬。',
+    '- **真倉與券商授權界線**：連接 Interactive Brokers / Tradovate API、動用真倉資金或調高風險比例前，一律先經使用者確認；API 金鑰與帳號密碼絕不寫入卡片、檔案或對話。',
+    '',
+    '---',
+    '',
+    '## 3. 五維策略評分制與系統強制上限',
+    '',
+    '總分滿分 **100 分**：邏輯與統計優勢（30）＋ 報撤比與風控（20）＋ 盲測與壓測穩健（20）＋ 實盤執行可行性（15）＋ 訊號頻率與分散（15）。',
+    '- 缺乏明確進出場規則與回測步驟：總分上限 **59 分**（不建卡）。',
+    '- 實盤成交／排隊相容性尚未確認：總分上限 **69 分**。',
+    '- 需新券商 API 權限或額外訂閱費用：實盤執行可行性上限 **5 分**。',
+    `- 80–100 優先策略，60–79 觀察討論，${scoreThreshold - 1} 分以下不建卡；每紀錄日上限 **${dailyCap} 張**（手動補卡可用 manual 旗標）。`,
+    '',
+    '---',
+    '',
+    '## 4. 觀察節奏、通知與第 7／14 天實測追蹤',
+    '',
+    '- **每日盤面／模擬盤觀察**：記錄訊號觸發、實際成交價與回測差異、滑點與紀律檢討；資料異常或抓盤中斷照實標記 failed，絕不推進觀察期間。',
+    '- **採用後驗證（步驟七）**：拍板進入模擬盤後，須先寫明資金／口數設定與熔斷回退步驟，實際運行並填寫成交滑點驗證紀錄後才可標記「已反映」。',
+    '- **第 7 天／第 14 天追蹤 ＋ 每週復盤**：檢視實際 R 值、滑點偏差、空單與各商品表現；規則調整須經使用者批准並透過 updatepolicy 升版。',
+  ].join('\n');
 }
 
 export function buildDemoSampleCards(reportDate) {
   return [
     {
-      title: '【範例】將重複性檢核清單改為結構化 JSON Schema 驗證步驟',
-      category: '工作流優化',
-      score_goal_alignment: 27,
-      score_time_saving: 17,
-      score_quality_gain: 18,
+      title: 'v14 強化版（雙引擎定版 · 11年 +213.06R / 報撤比 7.43）',
+      category: '微期貨雙引擎（核心定版）',
+      score_goal_alignment: 28,
+      score_time_saving: 18,
+      score_quality_gain: 19,
       score_adoption_ease: 13,
       score_usage_frequency: 13,
       has_concrete_steps: true,
       spec_compatibility: 'confirmed',
       requires_cost_or_permission: false,
       is_promo_or_duplicate: false,
-      recommendation_basis: '可將人工逐條比對改為自動化檢核，大幅減少遺漏且零額外成本。',
-      current_practice: '目前依賴人工閱讀輸出並手動核對是否缺漏欄位。',
-      expected_change: '在寫入前由系統自動檢核必填欄位、上限規則與去重條件，不符合直接回報明確錯誤碼。',
-      pros: '規則寫入程式碼而非靠自律；零額外費用；可重複套用到不同主題空間。',
-      cons: '初期需花 15–30 分鐘定義各欄位的預設值與錯誤訊息。',
-      target_locations: ['技能', '操作流程'],
-      source_author: '範例來源 (@template-demo)',
-      source_published_at: reportDate,
-      source_url: 'https://example.com/posts/demo-schema-validation',
-      source_post_id: 'demo-post-001',
-      source_likes: '128',
-      source_bookmarks: '64',
-      source_unread_note: '',
-      verification_status: '已閱讀原帖正文',
-      verification_method: '對照現行 Actions 規格確認相容',
+      recommendation_basis:
+        '11年三品種微期貨共 771 筆：含成本總報酬 +213.06R（零成本 +265.39R）、去最賺 5 筆 +151.71R、去最賺 10 筆 +104.76R、最大回撤 28.66R、報撤比 7.43、賺錢年份 9/11。前 7 年設計期 +124.38R、後 4 年盲測期 +88.67R（報撤比 4.98）；雙倍殘酷滑價下仍賺 +169.43R（去前 10 筆 +64.34R）。1萬次蒙地卡羅信心 99.98% 非運氣、任意 3 年 100% 賺錢；$50k 帳戶單筆 0.5% 11年變 $120,148（年化 +8.42%，MDD -12.02%）；2026 幣安金銀跨市場樣本外 +3.56R。',
+      current_practice:
+        '原版 v12 基準（1,076 筆）：總報酬 +92.14R、MDD 33.3R、報撤比 2.77，但去掉最賺 10 筆變虧 -24.48R，且黃金長期虧損、第一套止盈在實盤前才判斷有實作漏洞。',
+      expected_change:
+        'Engine 1 採日線主導（d1primary）24h 限時＋凍結 TP1/TP2＋Option 1 TP2（4H ≥ TP1+1R）；Engine 2 採 20日EMA（0.25 D1-ATR 緩衝帶）＋4H ZigZag，美東 04:00 起採訊號、收盤即時定風險（0.75–1.5 ATR）、多空對稱 +2R 推保本、16:00 EOD 出場。三品種皆正報酬：MGC +23.52R、SIL +74.06R（11/11年全賺）、MNQ +115.48R。',
+      pros: '總報酬較保守版多近 50%；黃金/白銀/納指三品種全數翻正；市價果斷進場絕不踏空；1,375 筆因果稽核 0 誤差。',
+      cons: '99% 蒙地卡羅極端回撤 46.3R（安全單筆上限 ≤ 0.43%）；2025–2026 年報酬偏平（+2.03R / +0.36R）；空單在盲測期（+8.63R）弱於多單（+80.05R）。',
+      target_locations: ['引擎規則', '風控與口數'],
+      source_author: 'v14 定版夜間報告 (v14_micro_futures.py)',
+      source_published_at: '2016–2026（11年 IS+OOS）',
+      source_url: '',
+      source_post_id: 'v14-plus-final',
+      source_likes: '+213.06R / 771筆 (勝率33.9%)',
+      source_bookmarks: 'MDD 28.66R / 報撤比 7.43',
+      source_unread_note: '待使用者拍板：模擬盤優先跑「強化版」還是「保守版」？建議單筆風險壓在 0.4%–0.5%。',
+      verification_status: '已通過 1,375 筆 0 誤差因果稽核',
+      verification_method: 'IS(2016-22)+OOS(2023-26)+2x滑價+1萬次蒙地卡羅+幣安2026樣本外',
       report_date: reportDate,
     },
     {
-      title: '【範例】以「工作流語境詞」取代單一產品名來擴展每日調查召回率',
-      category: '調查策略',
-      score_goal_alignment: 22,
-      score_time_saving: 12,
-      score_quality_gain: 15,
-      score_adoption_ease: 12,
+      title: 'v14 保守版（雙引擎定版 · 11年 +144.55R / 回撤僅 21.12R）',
+      category: '微期貨雙引擎（核心定版）',
+      score_goal_alignment: 26,
+      score_time_saving: 19,
+      score_quality_gain: 18,
+      score_adoption_ease: 14,
       score_usage_frequency: 11,
+      has_concrete_steps: true,
+      spec_compatibility: 'confirmed',
+      requires_cost_or_permission: false,
+      is_promo_or_duplicate: false,
+      recommendation_basis:
+        '11年三品種微期貨共 457 筆：含成本總報酬 +144.55R（零成本 +173.19R）、去最賺 5 筆 +83.72R、去最賺 10 筆 +44.86R、最大回撤僅 21.12R、報撤比 6.84、賺錢年份 8/11。前 7 年 +77.65R、後 4 年盲測 +66.91R（報撤比 4.80）；雙倍滑價下仍維持 8/11 年賺錢（+118.64R）。1萬次蒙地卡羅信心 99.91%、任意 2 年賺錢機率 99.1%、任意 3 年 100%；$50k 單筆 0.5% 11年變 $92,064（年化 +5.79%，MDD 僅 -9.05%）。',
+      current_practice:
+        '原版 v12 基準最大回撤達 33.3R、去最賺 10 筆虧損 -24.48R，且無高波動減半倉與凌晨 02/03 點過濾。',
+      expected_change:
+        'Engine 1 嚴格雙週期方向（strict）＋ 16h 限時 ＋ Option 1 TP2；Engine 2 嚴格 D1+4H ZigZag ＋ 美東 04:00 起採訊號 ＋ 1.5x 高波動自動減半倉。三品種績效：MGC +16.10R（9/11年賺）、SIL +63.71R（報撤比 7.06）、MNQ +64.74R。',
+      pros: '結構最單純、回撤最低（$50k@0.5% 最大回撤僅 -9.05%）；雙倍滑價下抗壓性極佳；安全單筆上限 ≤ 0.51%；任意 2 年賺錢率高達 99.1%。',
+      cons: '交易頻率較低（平均每年約 42 筆）；2026 年至今盲測期為 -8.80R；只做空在後 4 年盲測期小虧 -2.90R。',
+      target_locations: ['引擎規則', '風控與口數'],
+      source_author: 'v14 定版夜間報告 (v14_micro_futures.py)',
+      source_published_at: '2016–2026（11年 IS+OOS）',
+      source_url: '',
+      source_post_id: 'v14-core-final',
+      source_likes: '+144.55R / 457筆 (勝率32.8%)',
+      source_bookmarks: 'MDD 21.12R / 報撤比 6.84',
+      source_unread_note: '適合偏好低回撤、心理壓力小的實盤初期配置。',
+      verification_status: '已通過 760 筆 0 誤差因果稽核',
+      verification_method: 'IS(2016-22)+OOS(2023-26)+2x滑價+1萬次蒙地卡羅',
+      report_date: reportDate,
+    },
+    {
+      title: '【待拍板】Engine 2 中價限價進場（vs 50%市價＋50%中價折衷方案）',
+      category: '進場執行優化（待討論）',
+      score_goal_alignment: 22,
+      score_time_saving: 15,
+      score_quality_gain: 14,
+      score_adoption_ease: 10,
+      score_usage_frequency: 12,
       has_concrete_steps: true,
       spec_compatibility: 'unknown',
       requires_cost_or_permission: false,
       is_promo_or_duplicate: false,
-      recommendation_basis: '實測顯示只搜單一產品名容易零候選；改用工作流語境詞可提高覆蓋率，同時維持嚴格評分門檻過濾噪音。',
-      current_practice: '搜尋詞過度聚焦於單一工具名稱，部分工作日完全找不到新候選。',
-      expected_change: '在方針與排程指令中同步調整搜尋詞組，擴大召回但維持 60 分門檻與每日上限 5 張。',
-      pros: '跨工具發現更佳做法；調整成本低。',
-      cons: '噪音貼文會增加，需仰賴評分上限規則嚴格篩選。',
-      target_locations: ['排程', '記憶'],
-      source_author: '範例來源 (@workflow-notes)',
+      recommendation_basis:
+        '突破後改掛該根 K 線中價等回踩（最多等 3 根 K 線）。樂觀「觸及成交」帳面高達 +257.34R（MDD 26.2R、10/11年賺），但強制「實質穿過 1 格成交」扣除排隊幻覺後掉至 +201.38R（MDD 32.7R）：前 7 年 +81.19R 輸市價版 -43R，但 2023–2026 近 4 年高波動盲測期仍高達 +120.19R（大勝市價版 +31.5R，盲測報撤比 10.77）。',
+      current_practice: 'v14 定版第二套採用收盤市價果斷進場（絕不踏空，11年最均衡）。',
+      expected_change:
+        '選項 1：維持純市價進場；選項 2：全倉改掛中價限價；選項 3：折衷改為「一半市價進場不踏空＋一半掛中價拉低成本」（待補跑對比回測）。',
+      pros: '近 4 年高波動環境下即使嚴苛穿過 1 格仍大幅勝出市價版，且盲測回撤更低。',
+      cons: '微期貨限價單存在逆向選擇（強行情排隊沒成交、虧損單 100% 貫穿成交），1H K 線無法精確模擬盤口排隊位置。',
+      target_locations: ['進出場執行'],
+      source_author: 'v14 反幻覺稽核 (audit_v14_midlimit.py)',
+      source_published_at: '2016–2026（含嚴苛穿過 1 格測試）',
+      source_url: '',
+      source_post_id: 'v14-midlimit-discuss',
+      source_likes: '觸及 +257.34R / 穿過 +201.38R',
+      source_bookmarks: '後4年盲測穿過仍 +120.19R (報撤比10.77)',
+      source_unread_note: '因實盤盤口排隊成交率無法以 1H 資料確認，系統自動套用「實盤相容待驗證：總分上限 69 分」規則。',
+      verification_status: '待模擬盤實測排隊成交率（或補跑 50/50 折衷回測）',
+      verification_method: '對比 strict_penetration=True/False 敏感度測試',
+      report_date: reportDate,
+    },
+    {
+      title: '【待定案】模擬盤即時訊號提醒與券商介面串接（IB / Tradovate / Telegram）',
+      category: '落地與基礎設施',
+      score_goal_alignment: 24,
+      score_time_saving: 16,
+      score_quality_gain: 14,
+      score_adoption_ease: 12,
+      score_usage_frequency: 12,
+      has_concrete_steps: true,
+      spec_compatibility: 'confirmed',
+      requires_cost_or_permission: true,
+      is_promo_or_duplicate: false,
+      recommendation_basis:
+        '將 v14 定版引擎推進至「模擬盤（Paper Trading）第 7／14 天實測驗證」的必要步驟，同時決定初期啟動資金規模與是否納入微型白銀（SIL，單口乘數 1,000）。',
+      current_practice: '目前僅完成離線歷史 K 線回測與 PDF 報告，尚未接即時報價與訊號推送。',
+      expected_change:
+        '路徑 A（最輕量零權限風險）：先做每小時整點自動掃描＋Telegram／Discord 訊號提醒，同時自動寫入本管理室「觀察日誌」；路徑 B：直接串接 Interactive Brokers（IBKR）或 Tradovate 模擬盤 API 自動掛單。',
+      pros: '能實際量測實盤滑點與回測引擎的訊號一致率，滿足「驗證後才標記已反映」的紀律。',
+      cons: '串接券商 API 需額外市場數據訂閱費與交易權限，依方針強制將執行可行性上限壓在 5 分並須先確認。',
+      target_locations: ['排程與串接', '風控與口數'],
+      source_author: 'v14 明日待決清單 #3',
       source_published_at: reportDate,
-      source_url: 'https://example.com/posts/demo-search-recall',
-      source_post_id: 'demo-post-002',
-      source_likes: '不明',
-      source_bookmarks: '不明',
-      source_unread_note: '原帖互動數未顯示，依規則標記為「不明」；另測試「無法確認規格上限 69 分」規則。',
-      verification_status: '部分確認（規格相容待實測）',
-      verification_method: '需於本週排程實跑一次比較噪音比例',
+      source_url: '',
+      source_post_id: 'v14-paper-broker-setup',
+      source_likes: '建議啟動參考：$50k @ 0.5%',
+      source_bookmarks: '支援 IBKR / Tradovate / TG提醒',
+      source_unread_note: '待使用者確認：預計啟動資金、初期商品清單（是否含 SIL）、以及先做 TG 提醒還是直連券商模擬盤。',
+      verification_status: '待確認資金與串接方式',
+      verification_method: '需於模擬盤實跑 7–14 天核對訊號與成交價',
       report_date: reportDate,
     },
   ];
@@ -156,10 +202,10 @@ export function buildDemoSampleCards(reportDate) {
 
 export function buildDemoSampleNotice() {
   return {
-    type: '調查失敗',
-    title: '【範例通知】示範外部來源風控（HTTP 403）紀錄方式',
+    type: '安全',
+    title: '中價限價單存在「排隊幻覺／逆向選擇」風險（相差約 56R）',
     content:
-      '此為模板示範通知：當外部來源觸發登入牆或 HTTP 403 時，系統應誠實新增「調查失敗」通知並保留對象期間不推進，待使用者確認（Ack）後歸檔。',
+      '反幻覺稽核顯示：Engine 2 中價限價單若假設「觸及即成交」帳面為 +257.34R，但改為「必須穿過 1 格才成交」後降至 +201.38R（前 7 年從 +132R 掉至 +81R，輸給市價版）。在模擬盤實測排隊成交率或測試「50%市價＋50%中價」折衷版前，不可直接以樂觀帳面報酬評估實盤表現。',
     related_url: '',
   };
 }

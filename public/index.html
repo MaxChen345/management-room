@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Management Room — 候選卡管理空間</title>
+    <title>V14 微期貨交易策略管理室</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -11,45 +11,45 @@
       <header class="topbar">
         <div class="topbar-inner">
           <div class="brand">
-            <div class="brand-mark" aria-hidden="true">MR</div>
+            <div class="brand-mark" aria-hidden="true">V14</div>
             <div class="brand-text">
               <div class="brand-title-row">
-                <h1 id="room-name">Management Room</h1>
+                <h1 id="room-name">V14 微期貨交易策略管理室</h1>
                 <span id="policy-badge" class="pill pill-neutral">未初始化</span>
               </div>
-              <p id="room-theme" class="brand-subtitle">通用候選卡評估、決策與採用後驗證空間</p>
+              <p id="room-theme" class="brand-subtitle">亞洲盤雙引擎交易策略（MGC / SIL / MNQ）觀察、決策與實測驗證空間</p>
             </div>
           </div>
 
           <div class="topbar-actions">
-            <div id="period-badge" class="meta-chip" title="僅在調查狀態為 completed 時推進">
-              對象期間進度：<strong id="period-value">尚未記錄</strong>
+            <div id="period-badge" class="meta-chip" title="僅在觀察／回測狀態為 completed 時推進">
+              觀察期間進度：<strong id="period-value">尚未記錄</strong>
             </div>
             <button id="btn-auth" class="btn btn-ghost" type="button" title="設定 API Key">
               <span id="auth-dot" class="status-dot"></span>
               <span id="auth-label">驗證狀態</span>
             </button>
             <button id="btn-api-guide" class="btn btn-ghost" type="button">API 整合</button>
-            <button id="btn-new-card" class="btn btn-primary" type="button">+ 新增候選卡</button>
+            <button id="btn-new-card" class="btn btn-primary" type="button">+ 新增策略卡</button>
           </div>
         </div>
 
         <nav class="tabs-bar" aria-label="主要分頁">
           <div class="tabs-inner">
             <button class="tab-btn active" data-tab="cards" type="button">
-              待決策 <span id="badge-cards" class="tab-badge">0</span>
+              策略待決策 <span id="badge-cards" class="tab-badge">0</span>
             </button>
             <button class="tab-btn" data-tab="notices" type="button">
-              重要通知 <span id="badge-notices" class="tab-badge">0</span>
+              風控與通知 <span id="badge-notices" class="tab-badge">0</span>
             </button>
             <button class="tab-btn" data-tab="investigations" type="button">
-              調查日誌 <span id="badge-investigations" class="tab-badge">0</span>
+              觀察與回測日誌 <span id="badge-investigations" class="tab-badge">0</span>
             </button>
             <button class="tab-btn" data-tab="review" type="button">
-              週回顧 <span id="badge-review" class="tab-badge">0</span>
+              週復盤與追蹤 <span id="badge-review" class="tab-badge">0</span>
             </button>
             <button class="tab-btn" data-tab="policy" type="button">
-              方針 <span id="badge-policy" class="tab-badge">—</span>
+              交易方針 <span id="badge-policy" class="tab-badge">—</span>
             </button>
           </div>
         </nav>
@@ -63,7 +63,7 @@
 
         <!-- Dynamic active tab view -->
         <section id="view-root" class="view-root">
-          <div class="loading-box">正在載入管理空間狀態...</div>
+          <div class="loading-box">正在載入交易策略管理室...</div>
         </section>
       </main>
     </div>
