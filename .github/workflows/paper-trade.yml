@@ -2,8 +2,13 @@ name: Hourly v14-Plus Live Paper Trader
 
 on:
   schedule:
-    # Run every hour at :03 UTC (immediately after each 1H candle closes)
-    - cron: "3 * * * *"
+    # Run at :03 UTC during CME active trading days only (skip Saturday & Sunday off-hours):
+    # - Mon-Thu all hours UTC
+    # - Fri 00:03-22:03 UTC (covers both EDT 21:00 UTC and EST 22:00 UTC weekly close)
+    # - Sun 23:03 UTC (covers first closed 1H bar in EDT after Sun 22:00 UTC open)
+    - cron: "3 * * * 1-4"
+    - cron: "3 0-22 * * 5"
+    - cron: "3 23 * * 0"
   workflow_dispatch:
     inputs:
       start_date:
@@ -31,10 +36,81 @@ jobs:
     name: Fetch Hyperliquid 1H & Sync Paper Trading State
     runs-on: ubuntu-latest
     steps:
+      - name: Check CME Trading Hours & Holidays
+        id: market_check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import os
+          from zoneinfo import ZoneInfo
+
+          out_path = os.environ.get("GITHUB_OUTPUT")
+          event_name = os.environ.get("EVENT_NAME", "")
+
+          def write_out(should_run: bool, reason: str):
+              print(f"[market_check] should_run={should_run} ({reason})")
+              if out_path:
+                  with open(out_path, "a", encoding="utf-8") as f:
+                      f.write(f"should_run={'true' if should_run else 'false'}\n")
+
+          # Manual workflow_dispatch always runs
+          if event_name != "schedule":
+              write_out(True, f"manual trigger: {event_name}")
+              raise SystemExit(0)
+
+          def good_friday(year: int) -> dt.date:
+              # Anonymous Gregorian Easter algorithm minus 2 days
+              a = year % 19
+              b = year // 100
+              c = year % 100
+              d = b // 4
+              e = b % 4
+              f = (b + 8) // 25
+              g = (b - f + 1) // 3
+              h = (19 * a + b - d - g + 15) % 30
+              i = c // 4
+              k = c % 4
+              l = (32 + 2 * e + 2 * i - h - k) % 7
+              m = (a + 11 * h + 22 * l) // 451
+              month = (h + l - 7 * m + 114) // 31
+              day = ((h + l - 7 * m + 114) % 31) + 1
+              return dt.date(year, month, day) - dt.timedelta(days=2)
+
+          ny = ZoneInfo("America/New_York")
+          now_utc = dt.datetime.now(dt.timezone.utc)
+          # Check the 1H candle that just closed
+          prev_bar_ny = (now_utc.replace(minute=0, second=0, microsecond=0) - dt.timedelta(hours=1)).astimezone(ny)
+          wd = prev_bar_ny.weekday()  # Mon=0 .. Sat=5, Sun=6
+          hr = prev_bar_ny.hour
+
+          # CME weekend closure: Fri 17:00 NY -> Sun 18:00 NY
+          is_weekend = (wd == 5) or (wd == 6 and hr < 18) or (wd == 4 and hr >= 17)
+          if is_weekend:
+              write_out(False, f"CME weekend closure (last bar {prev_bar_ny.strftime('%Y-%m-%d %H:%M %Z')})")
+              raise SystemExit(0)
+
+          # CME trading date starts at 18:00 NY the evening before
+          cme_date = prev_bar_ny.date() + dt.timedelta(days=1) if hr >= 18 else prev_bar_ny.date()
+          holidays = {
+              dt.date(cme_date.year, 1, 1),      # New Year's Day
+              good_friday(cme_date.year),         # Good Friday
+              dt.date(cme_date.year, 12, 25),     # Christmas Day
+          }
+          if cme_date in holidays:
+              write_out(False, f"CME full-day holiday ({cme_date})")
+              raise SystemExit(0)
+
+          write_out(True, f"CME session active (last bar {prev_bar_ny.strftime('%Y-%m-%d %H:%M %Z')}, trade_date={cme_date})")
+          PY
+
       - name: Checkout repository
+        if: steps.market_check.outputs.should_run == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Python 3.12
+        if: steps.market_check.outputs.should_run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -42,9 +118,11 @@ jobs:
           cache-dependency-path: "paper_engine/requirements.txt"
 
       - name: Install dependencies
+        if: steps.market_check.outputs.should_run == 'true'
         run: pip install -r paper_engine/requirements.txt
 
       - name: Run v14-Plus Paper Trader & Sync to Management Room
+        if: steps.market_check.outputs.should_run == 'true'
         env:
           MANAGEMENT_ROOM_URL: "https://management-room.maxchen345.workers.dev"
           PAPER_SYNC_KEY: ${{ secrets.PAPER_SYNC_KEY }}
