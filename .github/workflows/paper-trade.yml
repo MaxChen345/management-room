@@ -1,0 +1,61 @@
+name: Hourly v14-Plus Live Paper Trader
+
+on:
+  schedule:
+    # Run every hour at :03 UTC (immediately after each 1H candle closes)
+    - cron: "3 * * * *"
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Paper account start date (YYYY-MM-DD UTC)"
+        required: false
+        default: "2026-12-27"
+      capital:
+        description: "Initial capital USD"
+        required: false
+        default: "10000"
+      risk:
+        description: "Risk fraction per trade (e.g. 0.02 = 2%)"
+        required: false
+        default: "0.02"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-trader-hourly
+  cancel-in-progress: false
+
+jobs:
+  run-paper-trader:
+    name: Fetch Hyperliquid 1H & Sync Paper Trading State
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "paper_engine/requirements.txt"
+
+      - name: Install dependencies
+        run: pip install -r paper_engine/requirements.txt
+
+      - name: Run v14-Plus Paper Trader & Sync to Management Room
+        env:
+          MANAGEMENT_ROOM_URL: "https://management-room.maxchen345.workers.dev"
+          PAPER_SYNC_KEY: ${{ secrets.PAPER_SYNC_KEY }}
+          MANAGEMENT_ROOM_API_KEY: ${{ secrets.MANAGEMENT_ROOM_API_KEY }}
+        run: |
+          START_DATE="${{ github.event.inputs.start_date || '2026-12-27' }}"
+          CAPITAL="${{ github.event.inputs.capital || '10000' }}"
+          RISK="${{ github.event.inputs.risk || '0.02' }}"
+          python3 paper_engine/paper_trader.py \
+            --capital "$CAPITAL" \
+            --risk "$RISK" \
+            --start-date "$START_DATE" \
+            --e1-max-risk 2.0 \
+            --sync-url "$MANAGEMENT_ROOM_URL"

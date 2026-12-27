@@ -433,3 +433,78 @@ test('Cloudflare Worker entry serves API with D1-shaped binding and falls throug
     db.close();
   }
 });
+
+test('syncpaper and getpaper work with least-privilege PAPER_SYNC_KEY while blocking other writes', async () => {
+  const db = createTestDb();
+  const env = { ADMIN_API_KEY: 'admin-secret', PAPER_SYNC_KEY: 'paper-only-secret' };
+  const sampleSnap = {
+    version: 'v14-plus-2atr',
+    data_source: 'Hyperliquid',
+    updated_at: '2026-12-27T12:00:00Z',
+    live: {
+      summary: {
+        init_capital: 10000,
+        risk_pct: 2.0,
+        net_equity: 10345.5,
+        total_return_pct: 3.46,
+        total_r: 1.72,
+        open_positions_count: 1,
+        pending_orders_count: 0,
+        closed_trades: 2,
+      },
+      open_positions: [],
+      pending_orders: [],
+      closed_trades: [],
+      equity_curve: [],
+    },
+    market_radar: [],
+    errors: [],
+  };
+
+  try {
+    // Unauthorized syncpaper rejected
+    const r401 = await handleApiRequest(
+      new Request('http://localhost/api/actions/syncpaper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot: sampleSnap }),
+      }),
+      { db, env }
+    );
+    assert.equal(r401.status, 401);
+
+    // PAPER_SYNC_KEY cannot delete cards or add notices (least privilege!)
+    const rBlocked = await handleApiRequest(
+      new Request('http://localhost/api/actions/addnotice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer paper-only-secret' },
+        body: JSON.stringify({ type: '安全', content: 'should fail' }),
+      }),
+      { db, env }
+    );
+    assert.equal(rBlocked.status, 401);
+
+    // PAPER_SYNC_KEY succeeds on syncpaper
+    const rOk = await handleApiRequest(
+      new Request('http://localhost/api/actions/syncpaper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer paper-only-secret' },
+        body: JSON.stringify({ snapshot: sampleSnap }),
+      }),
+      { db, env }
+    );
+    assert.equal(rOk.status, 200);
+    const okJson = await rOk.json();
+    assert.equal(okJson.data.net_equity, 10345.5);
+
+    // getpaper returns stored snapshot and run log
+    const rGet = await handleApiRequest(new Request('http://localhost/api/actions/getpaper'), { db, env });
+    assert.equal(rGet.status, 200);
+    const getJson = await rGet.json();
+    assert.equal(getJson.data.initialized, true);
+    assert.equal(getJson.data.snapshot.live.summary.net_equity, 10345.5);
+    assert.equal(getJson.data.runs.length, 1);
+  } finally {
+    db.close();
+  }
+});

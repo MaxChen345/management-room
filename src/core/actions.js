@@ -27,7 +27,7 @@ export class ActionError extends Error {
   }
 }
 
-export const READ_ACTIONS = new Set(['getstate', 'listcardsforagent']);
+export const READ_ACTIONS = new Set(['getstate', 'listcardsforagent', 'getpaper']);
 export const WRITE_ACTIONS = new Set([
   'ingestcards',
   'decidecard',
@@ -38,6 +38,7 @@ export const WRITE_ACTIONS = new Set([
   'updatepolicy',
   'seedinitialstate',
   'deletecard',
+  'syncpaper',
 ]);
 
 function nowIso() {
@@ -644,6 +645,18 @@ async function actionGetState(db, env = {}) {
 
   const auditRows = await db.all('SELECT * FROM action_audit_log ORDER BY id DESC LIMIT 20');
 
+  let paperSummary = null;
+  try {
+    const pRow = await db.first(
+      `SELECT version, data_source, net_equity, total_return_pct, total_r,
+              open_positions_count, pending_orders_count, closed_trades_count, updated_at
+       FROM paper_state WHERE id = 1`
+    );
+    if (pRow) paperSummary = pRow;
+  } catch {
+    paperSummary = null;
+  }
+
   const weeklyReview = computeWeeklyReview(cards, investigations);
   const unackedNotices = notices.filter((n) => !n.acknowledged).length;
   const pendingDecisionCards = cards.filter((c) => c.status === '未確認').length;
@@ -666,6 +679,7 @@ async function actionGetState(db, env = {}) {
       total_investigations: investigations.length,
       current_policy_version: currentPolicy?.version || null,
     },
+    paper_summary: paperSummary,
     current_policy: currentPolicy,
     policy_history: policyHistory,
     cards,
@@ -811,6 +825,122 @@ async function actionDeleteCard(db, payload = {}) {
 }
 
 /**
+ * Action: syncpaper
+ * Stores latest live paper trading snapshot from the hourly v14-Plus runner.
+ */
+async function actionSyncPaper(db, payload = {}) {
+  const snap = payload.snapshot && typeof payload.snapshot === 'object' ? payload.snapshot : payload;
+  if (!snap || typeof snap !== 'object' || !snap.live || !snap.live.summary) {
+    throw new ActionError('請提供合法的模擬盤 snapshot 物件（需含 live.summary）', 400, 'INVALID_PAPER_SNAPSHOT');
+  }
+
+  const ts = String(snap.updated_at || nowIso());
+  const liveSum = snap.live.summary;
+  const version = String(snap.version || 'v14-plus-2atr');
+  const dataSource = String(snap.data_source || 'Hyperliquid');
+  const netEq = Number(liveSum.net_equity ?? 10000);
+  const retPct = Number(liveSum.total_return_pct ?? 0);
+  const totalR = Number(liveSum.total_r ?? 0);
+  const openCnt = Number(liveSum.open_positions_count ?? 0);
+  const pendCnt = Number(liveSum.pending_orders_count ?? 0);
+  const closedCnt = Number(liveSum.closed_trades ?? 0);
+  const errors = Array.isArray(snap.errors) ? snap.errors : [];
+  const runStatus = errors.length > 0 ? 'partial' : 'ok';
+  const notes =
+    errors.length > 0
+      ? `部分報價異常：${errors.join('；')}`
+      : `淨值 $${netEq.toFixed(2)} (${retPct >= 0 ? '+' : ''}${retPct.toFixed(2)}%)｜持倉 ${openCnt}｜掛單 ${pendCnt}｜已平倉 ${closedCnt}`;
+
+  await db.run(
+    `INSERT INTO paper_state (
+       id, version, data_source, net_equity, total_return_pct, total_r,
+       open_positions_count, pending_orders_count, closed_trades_count, snapshot_json, updated_at
+     ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       version = excluded.version,
+       data_source = excluded.data_source,
+       net_equity = excluded.net_equity,
+       total_return_pct = excluded.total_return_pct,
+       total_r = excluded.total_r,
+       open_positions_count = excluded.open_positions_count,
+       pending_orders_count = excluded.pending_orders_count,
+       closed_trades_count = excluded.closed_trades_count,
+       snapshot_json = excluded.snapshot_json,
+       updated_at = excluded.updated_at`,
+    [
+      version,
+      dataSource,
+      netEq,
+      retPct,
+      totalR,
+      openCnt,
+      pendCnt,
+      closedCnt,
+      JSON.stringify(snap),
+      ts,
+    ]
+  );
+
+  await db.run(
+    `INSERT INTO paper_runs (
+       run_at, net_equity, total_r, open_positions_count, pending_orders_count, closed_trades_count, status, notes
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [ts, netEq, totalR, openCnt, pendCnt, closedCnt, runStatus, notes]
+  );
+
+  // Keep latest 200 hourly logs
+  await db.run(
+    `DELETE FROM paper_runs WHERE id NOT IN (SELECT id FROM paper_runs ORDER BY id DESC LIMIT 200)`
+  );
+
+  await logAudit(db, 'syncpaper', `同步模擬盤：${notes}`, ts);
+
+  return {
+    synced: true,
+    updated_at: ts,
+    net_equity: netEq,
+    total_return_pct: retPct,
+    open_positions_count: openCnt,
+    pending_orders_count: pendCnt,
+    closed_trades_count: closedCnt,
+    status: runStatus,
+  };
+}
+
+/**
+ * Action: getpaper
+ * Reads latest paper trading snapshot and recent hourly sync logs.
+ */
+async function actionGetPaper(db) {
+  let row = null;
+  let runs = [];
+  try {
+    row = await db.first('SELECT * FROM paper_state WHERE id = 1');
+    runs = await db.all('SELECT * FROM paper_runs ORDER BY id DESC LIMIT 24');
+  } catch {
+    return { initialized: false, snapshot: null, runs: [] };
+  }
+
+  if (!row) {
+    return { initialized: false, snapshot: null, runs };
+  }
+
+  let snapshot = null;
+  try {
+    snapshot = JSON.parse(row.snapshot_json);
+  } catch {
+    snapshot = null;
+  }
+
+  return {
+    initialized: Boolean(snapshot),
+    updated_at: row.updated_at,
+    snapshot,
+    runs,
+  };
+}
+
+/**
  * Main action dispatcher.
  */
 export async function executeAction(actionName, payload, { db, env = {} }) {
@@ -838,6 +968,10 @@ export async function executeAction(actionName, payload, { db, env = {} }) {
       return actionSeedInitialState(db, payload, env);
     case 'deletecard':
       return actionDeleteCard(db, payload);
+    case 'syncpaper':
+      return actionSyncPaper(db, payload);
+    case 'getpaper':
+      return actionGetPaper(db);
     default:
       throw new ActionError(`不支援的 Action「${actionName}」`, 404, 'UNKNOWN_ACTION');
   }

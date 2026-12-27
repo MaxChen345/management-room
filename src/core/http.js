@@ -47,6 +47,7 @@ export async function handleApiRequest(request, { db, env = {}, runtime = 'cloud
   }
 
   const configuredKey = String(env.ADMIN_API_KEY || '').trim();
+  const paperSyncKey = String(env.PAPER_SYNC_KEY || '').trim();
   const requireAuthForRead = String(env.REQUIRE_AUTH_FOR_READ || 'false').toLowerCase() === 'true';
 
   if (pathname === '/api/health') {
@@ -83,15 +84,18 @@ export async function handleApiRequest(request, { db, env = {}, runtime = 'cloud
     return jsonResponse({ ok: false, error: 'Method Not Allowed', code: 'METHOD_NOT_ALLOWED' }, 405);
   }
 
-  // Auth verification
-  const needsAuth = Boolean(configuredKey) && (isWrite || requireAuthForRead);
+  // Auth verification (syncpaper also accepts dedicated least-privilege PAPER_SYNC_KEY)
+  const needsAuth = Boolean(configuredKey || (actionName === 'syncpaper' && paperSyncKey)) && (isWrite || requireAuthForRead);
   if (needsAuth) {
     const provided = extractApiKey(request);
-    if (!provided || !constantTimeEqual(provided, configuredKey)) {
+    const okAdmin = Boolean(configuredKey) && Boolean(provided) && constantTimeEqual(provided, configuredKey);
+    const okPaperSync =
+      actionName === 'syncpaper' && Boolean(paperSyncKey) && Boolean(provided) && constantTimeEqual(provided, paperSyncKey);
+    if (!okAdmin && !okPaperSync) {
       return jsonResponse(
         {
           ok: false,
-          error: '未授權：請提供有效的 ADMIN_API_KEY（Authorization: Bearer <key> 或 X-API-Key）',
+          error: '未授權：請提供有效的 API Key（Authorization: Bearer <key> 或 X-API-Key）',
           code: 'UNAUTHORIZED',
         },
         401
