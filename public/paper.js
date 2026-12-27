@@ -410,16 +410,16 @@ function bootstrapPaperTab() {
     });
   });
 
+  // Immediately select Paper tab so app.js switches appState.activeTab='paper' before getstate finishes
+  const paperBtn = document.querySelector('.tab-btn[data-tab="paper"]');
+  if (paperBtn) {
+    paperBtn.click();
+    paperState.userClickedTab = false;
+  }
+
   loadPaperData().then(() => {
-    const paperBtn = document.querySelector('.tab-btn[data-tab="paper"]');
-    if (paperBtn && !paperState.userClickedTab) {
-      // Activate Paper Trading tab cleanly after app.js initial render
-      setTimeout(() => {
-        if (!paperState.userClickedTab) {
-          paperBtn.click();
-          paperState.userClickedTab = false;
-        }
-      }, 260);
+    if (!paperState.userClickedTab) {
+      renderPaperView();
     }
   });
 }
