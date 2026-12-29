@@ -73,7 +73,8 @@ def select_targets_v14(pool, d, side, entry, stop):
     return dict(b2, status="ok")
 
 def run_e1_plus(df, setups, spec, sym, bias_d1p, pool, ctx,
-                expiry=24, e1_max_risk_atr=2.0, slip_mult=1.0, entry_slip_ticks=0.0, A=None):
+                expiry=24, e1_max_risk_atr=2.0, e1_exit_mode="tp100",
+                slip_mult=1.0, entry_slip_ticks=0.0, A=None):
     if A is None: A = tuple(df[k].to_numpy(float) for k in "ohlc")
     n = len(df)
     loc_hr = ctx["loc_hr"]; days = ctx["days"]
@@ -93,9 +94,8 @@ def run_e1_plus(df, setups, spec, sym, bias_d1p, pool, ctx,
         if stt != "filled":
             if stt != "no_next_bar": busy = eb
             continue
-        if not (3 <= loc_hr[fill] < 16):
-            busy = fill; continue
-        fills, why, xi, risk = V12.e1_exit(A, pool, su, fill, entry, spec, "tp50", tg, fix_oi_bug=True)
+        # Option A (live-executable): once placed during NY 03:00-16:00, any fill within 24h expiry counts.
+        fills, why, xi, risk = V12.e1_exit(A, pool, su, fill, entry, spec, e1_exit_mode, tg, fix_oi_bug=True)
         busy = xi
         ent = entry + (s * tick * entry_slip_ticks if not is_cx else 0.0)
         gross = 0.0; cost = 0.0
@@ -112,7 +112,8 @@ def run_e1_plus(df, setups, spec, sym, bias_d1p, pool, ctx,
         trades.append(dict(
             engine="E1", symbol=sym, side=int(s), entry=float(entry), stop=float(su["stop"]),
             risk=float(risk), risk_usd_1c=float(risk * spec["mult"]),
-            tp1=tg["tp1"], tp2=tg["tp2"], tp1_rr=tg["nearest_rr"], tp2_rr=tg["tp2_rr"],
+            tp1=tg["tp1"], tp2=None if e1_exit_mode == "tp100" else tg["tp2"],
+            tp1_rr=tg["nearest_rr"], tp2_rr=None if e1_exit_mode == "tp100" else tg["tp2_rr"],
             R=float(R), R_raw=float(R), R_zero=float(Rz), weight=1.0, why=why,
             fill_bar=int(fill), exit_bar=int(xi),
             date=str(days[fill]), year=int(days[fill].year),
@@ -258,7 +259,7 @@ def monte_carlo(trades, n_sim=10000, seed=42):
     )
 
 def _sym_worker(args):
-    ds, sym, step, spec, df, e1_max_risk, hybrid = args
+    ds, sym, step, spec, df, e1_max_risk, e1_exit_mode, hybrid = args
     S1, _ = V12.build_1h(step, df); SM = V12.build_macro(step, df)
     pool = V12.Pool(step, df, S1=S1, SM=SM)
     _, setups = V12.build_setups(df, sym, S1)
@@ -267,14 +268,14 @@ def _sym_worker(args):
     RA = V12.range_base(ds, step, sym, df, spec, SM=SM)
     A = tuple(df[k].to_numpy(float) for k in "ohlc")
 
-    e1 = run_e1_plus(df, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, A=A)
+    e1 = run_e1_plus(df, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, e1_exit_mode=e1_exit_mode, A=A)
     e2 = run_e2_plus(df, RA, spec, sym, pool, ctx, hybrid_entry=hybrid, A=A)
-    e1_s2 = run_e1_plus(df, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, slip_mult=2.0, entry_slip_ticks=1.0, A=A)
+    e1_s2 = run_e1_plus(df, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, e1_exit_mode=e1_exit_mode, slip_mult=2.0, entry_slip_ticks=1.0, A=A)
     e2_s2 = run_e2_plus(df, RA, spec, sym, pool, ctx, slip_mult=2.0, hybrid_entry=hybrid, limit_entry_slip_ticks=1.0, A=A)
     return dict(ds=ds, sym=sym, e1=e1, e2=e2, e1_s2=e1_s2, e2_s2=e2_s2)
 
 def _causal_worker(args):
-    ds, sym, step, spec, df, e1_max_risk, hybrid = args
+    ds, sym, step, spec, df, e1_max_risk, e1_exit_mode, hybrid = args
     rng = np.random.default_rng(1499)
     res = dict(e1=dict(checked=0, mismatch=0), e2=dict(checked=0, mismatch=0))
 
@@ -287,7 +288,7 @@ def _causal_worker(args):
         RA = V12.range_base(ds, step, sym, dframe, spec, SM=SM)
         A = tuple(dframe[k].to_numpy(float) for k in "ohlc")
         return dict(
-            e1=run_e1_plus(dframe, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, A=A),
+            e1=run_e1_plus(dframe, setups, spec, sym, bb["d1primary"], pool, ctx, expiry=24, e1_max_risk_atr=e1_max_risk, e1_exit_mode=e1_exit_mode, A=A),
             e2=run_e2_plus(dframe, RA, spec, sym, pool, ctx, hybrid_entry=hybrid, A=A),
         )
 
@@ -328,13 +329,14 @@ def main():
     ap = argparse.ArgumentParser(description="v14-Plus Micro Futures Backtest Engine")
     ap.add_argument("--causal-check", action="store_true", help="Run random truncation 0-mismatch causal verification")
     ap.add_argument("--e1-max-risk", type=float, default=2.0, help="E1 max consolidation risk in ATR (default 2.0; legacy 4.0)")
+    ap.add_argument("--e1-exit-mode", type=str, default="tp100", choices=["tp100", "tp50"], help="E1 exit mode (default tp100 single-contract full exit at TP1)")
     ap.add_argument("--hybrid-entry", action="store_true", help="Use 50% market + 50% strict-penetration midpoint limit on E2 direct")
     ap.add_argument("--capital", type=float, default=50000.0, help="Starting capital USD for integer-contract simulation")
     ap.add_argument("--risk", type=float, default=0.005, help="Per-trade risk fraction of equity (default 0.005 = 0.5%)")
     args = ap.parse_args()
 
     D = V12.load_all()
-    jobs = [(ds, sym, step, spec, df, args.e1_max_risk, args.hybrid_entry) for (ds, sym), (step, spec, df) in D.items()]
+    jobs = [(ds, sym, step, spec, df, args.e1_max_risk, args.e1_exit_mode, args.hybrid_entry) for (ds, sym), (step, spec, df) in D.items()]
     with ProcessPoolExecutor(max_workers=min(5, len(jobs))) as ex:
         outs = list(ex.map(_sym_worker, jobs))
 
@@ -344,8 +346,8 @@ def main():
     both = e1 + e2
     both_s2 = [x for o in hd for x in o["e1_s2"]] + [x for o in hd for x in o["e2_s2"]]
 
-    print(f"\n=== v14-Plus Micro Futures (e1_max_risk={args.e1_max_risk}, hybrid={args.hybrid_entry}) ===")
-    fmt("Engine 1 (1H MSS + 4H TP2)", e1)
+    print(f"\n=== v14-Plus Micro Futures (Option A, e1_exit={args.e1_exit_mode}, e1_max_risk={args.e1_max_risk}, hybrid={args.hybrid_entry}) ===")
+    fmt(f"Engine 1 (1H MSS {args.e1_exit_mode})", e1)
     fmt("Engine 2 (Asian Break NY04+)", e2)
     st_all, st_is, st_oos = fmt("Combined Portfolio [indep]", both)
     fmt("Combined 2x Slippage Stress", both_s2)
@@ -369,7 +371,7 @@ def main():
                 cc_tot[k][0] += r[k]["checked"]; cc_tot[k][1] += r[k]["mismatch"]
         print("Causal Check (all datasets):", {k: f"{v[0]} checked / {v[1]} mismatch" for k, v in cc_tot.items()})
 
-    if args.e1_max_risk == 2.0 and not args.hybrid_entry:
+    if args.e1_max_risk == 2.0 and args.e1_exit_mode == "tp100" and not args.hybrid_entry:
         pd.DataFrame(both).to_csv(RES / "v14_plus_trades.csv", index=False)
         (RES / "v14_plus_summary.json").write_text(json.dumps(
             dict(all=st_all, is_16_22=st_is, oos_23_26=st_oos, account_50k_05pct=acc, monte_carlo=mc, causal=cc_tot),

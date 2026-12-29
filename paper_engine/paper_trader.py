@@ -148,17 +148,22 @@ def fetch_hyperliquid_1h(ticker: str, days: int = 365):
             mark_price = float(c["c"])
             continue
         ts = pd.Timestamp(t_open, unit="ms", tz="UTC")
-        # Exclude weekend non-CME dead hours (Fri 17:00 NY -> Sun 18:00 NY) so ATR & D1 EMA20 stay pure
+        # Exclude weekend, daily 17:00 NY halt, CME full-day holidays, and zero-range/zero-volume dead bars
         if not is_cme_active_hour(ts):
+            continue
+        hi_v = float(c["h"])
+        lo_v = float(c["l"])
+        vol_v = float(c.get("v", 0.0))
+        if hi_v <= lo_v and vol_v <= 0.0:
             continue
         rows.append(
             dict(
                 t=ts,
                 o=float(c["o"]),
-                h=float(c["h"]),
-                l=float(c["l"]),
+                h=hi_v,
+                l=lo_v,
                 c=float(c["c"]),
-                v=float(c.get("v", 0.0)),
+                v=vol_v,
             )
         )
 
@@ -166,13 +171,47 @@ def fetch_hyperliquid_1h(ticker: str, days: int = 365):
     return df, mark_price, dt.datetime.fromtimestamp(mark_time_ms / 1000, tz=dt.timezone.utc)
 
 
+def good_friday(year: int) -> dt.date:
+    """Anonymous Gregorian Easter algorithm minus 2 days."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return dt.date(year, month, day) - dt.timedelta(days=2)
+
+
+def cme_full_holidays(year: int) -> set:
+    """CME Globex Metals & Equity Index full-day closures (New Year's Day, Good Friday, Christmas Day)."""
+    return {
+        dt.date(year, 1, 1),
+        good_friday(year),
+        dt.date(year, 12, 25),
+    }
+
+
+def cme_trade_date(ts_utc: pd.Timestamp) -> dt.date:
+    """CME trading day starts at 18:00 NY the previous evening."""
+    loc = ts_utc.tz_convert(NY)
+    return (loc + pd.Timedelta(hours=6)).date()
+
+
 def is_cme_trading_day(ny_day: dt.date) -> bool:
-    """CME/TradFi sessions run Mon-Fri (NY trading day = 18:00 prev day -> 17:00 day)."""
-    return ny_day.weekday() < 5
+    """CME/TradFi sessions run Mon-Fri excluding full-day CME holidays."""
+    return ny_day.weekday() < 5 and (ny_day not in cme_full_holidays(ny_day.year))
 
 
 def is_cme_active_hour(ts_utc: pd.Timestamp) -> bool:
-    """True when underlying CME/TradFi session is open (Sun 18:00 NY -> Fri 17:00 NY)."""
+    """True when underlying CME Globex session is open (Sun 18:00 NY -> Fri 17:00 NY, excl. daily 17:00 break & holidays)."""
     loc = ts_utc.tz_convert(NY)
     wd = loc.weekday()  # Mon=0 .. Sat=5, Sun=6
     hr = loc.hour
@@ -180,7 +219,12 @@ def is_cme_active_hour(ts_utc: pd.Timestamp) -> bool:
         return False
     if wd == 6 and hr < 18:  # Sunday before 18:00 NY open
         return False
+    if hr == 17:  # Daily CME 17:00-18:00 NY maintenance halt (and Friday close)
+        return False
     if wd == 4 and hr >= 17:  # Friday after 17:00 NY close
+        return False
+    tday = cme_trade_date(ts_utc)
+    if tday in cme_full_holidays(tday.year):
         return False
     return True
 
@@ -330,7 +374,7 @@ def calc_perp_r(fills, side, entry, risk, spec, entry_is_maker):
     return float((gross - cost) / risk), float(cost / risk)
 
 
-def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max_risk: float = 2.0):
+def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max_risk: float = 2.0, e1_exit_mode: str = "tp100"):
     """Run causal v14-Plus E1 & E2 on one symbol; return closed trades, open positions, pending orders, radar."""
     sym = spec["symbol"]
     step = 60
@@ -382,6 +426,8 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
             continue
 
         # Case A: Brand-new setup on the very latest closed bar -> active pending limit order!
+        tp2_val = None if e1_exit_mode == "tp100" else (round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None)
+        tp2_rr_val = None if e1_exit_mode == "tp100" else (round(float(tg["tp2_rr"]), 2) if tg["tp2_rr"] else None)
         if p0 == n:
             pending_orders.append(
                 dict(
@@ -395,9 +441,10 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     limit_price=round(float(su["limit"]), spec["price_decimals"]),
                     stop_price=round(float(su["stop"]), spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
-                    tp2=round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None,
+                    tp2=tp2_val,
                     tp1_rr=round(float(tg["nearest_rr"]), 2) if tg["nearest_rr"] else None,
-                    tp2_rr=round(float(tg["tp2_rr"]), 2) if tg["tp2_rr"] else None,
+                    tp2_rr=tp2_rr_val,
+                    exit_mode=e1_exit_mode,
                     risk_atr=round(float(su["risk_atr"]), 2),
                     placed_at=place_ts.isoformat(),
                     expires_at=(place_ts + pd.Timedelta(hours=24)).isoformat(),
@@ -407,7 +454,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
             )
             continue
 
-        # Check fill status up to last_bar
+        # Check fill status up to last_bar (exact parity with V12.e1_fill: gap-through-stop -> fill -> origin cancel)
         end_wait = min(n - 1, p0 + 24 - 1)
         stt = "expired"
         fill = None
@@ -415,15 +462,22 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
         eb = end_wait
         lim = float(su["limit"])
         stp = float(su["stop"])
+        org = float(su["origin"])
         for k in range(p0, end_wait + 1):
-            if (Lo[k] <= stp) if s > 0 else (H[k] >= stp):
-                stt = "invalidated"
+            oi = float(O[k]) * s
+            lo_k = float(Lo[k]) if s > 0 else -float(H[k])
+            if oi <= stp * s:
+                stt = "cancelled"
                 eb = k
                 break
-            if (Lo[k] <= lim) if s > 0 else (H[k] >= lim):
+            if lo_k <= lim * s:
                 stt = "filled"
                 fill = k
-                entry = min(float(O[k]), lim) if s > 0 else max(float(O[k]), lim)
+                entry = min(oi, lim * s) * s
+                eb = k
+                break
+            if float(C[k]) * s < org * s:
+                stt = "cancelled"
                 eb = k
                 break
 
@@ -443,9 +497,10 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     limit_price=round(lim, spec["price_decimals"]),
                     stop_price=round(stp, spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
-                    tp2=round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None,
+                    tp2=tp2_val,
                     tp1_rr=round(float(tg["nearest_rr"]), 2) if tg["nearest_rr"] else None,
-                    tp2_rr=round(float(tg["tp2_rr"]), 2) if tg["tp2_rr"] else None,
+                    tp2_rr=tp2_rr_val,
+                    exit_mode=e1_exit_mode,
                     risk_atr=round(float(su["risk_atr"]), 2),
                     placed_at=place_ts.isoformat(),
                     expires_at=(place_ts + pd.Timedelta(hours=24)).isoformat(),
@@ -460,10 +515,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
             continue
 
         fill_ts = df.t.iloc[fill]
-        if not is_cme_active_hour(fill_ts) or not (3 <= loc_hr[fill] < 16):
-            busy = fill
-            continue
-
+        # Option A (live-executable): resting 24h limit order fills count regardless of NY hour.
         risk = s * (entry - stp)
         if risk <= 0:
             busy = fill
@@ -476,11 +528,11 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
         elif fill + 1 >= n:
             res = dict(fills=[], why="open", xi=fill, is_open=True, rem=1.0, stage=0, cur_stop=stp, be_armed=False, trailing=False)
         else:
-            max_end = fill + V12.HOLD
+            max_end = fill + V12.HOLD - 1  # Exact parity with V12.e1_exit (72 bars including fill bar)
             still_running = max_end > last_bar
             end_i = min(last_bar, max_end)
             res = manage_with_live_state(
-                A, pool, fill + 1, s, entry, stp, end_i, "tp50", tg, fill + 1, tick,
+                A, pool, fill + 1, s, entry, stp, end_i, e1_exit_mode, tg, fill + 1, tick,
                 fix_oi_bug=True, reached_data_end_open=still_running,
             )
 
@@ -503,7 +555,8 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     initial_stop=round(stp, spec["price_decimals"]),
                     current_stop=round(res["cur_stop"], spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
-                    tp2=round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None,
+                    tp2=tp2_val,
+                    exit_mode=e1_exit_mode,
                     rem_frac=float(res["rem"]),
                     tp1_hit=bool(res["stage"] >= 1),
                     be_armed=bool(res["be_armed"]),
@@ -533,7 +586,8 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     exit_price=round(float(exit_px), spec["price_decimals"]),
                     stop_price=round(stp, spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
-                    tp2=round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None,
+                    tp2=tp2_val,
+                    exit_mode=e1_exit_mode,
                     risk_dist=float(risk),
                     R=round(R_net, 4),
                     fee_R=round(fee_R, 4),
@@ -869,7 +923,7 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
     )
 
 
-def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27", e1_max_risk=2.0, lookback_days=365):
+def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27", e1_max_risk=2.0, e1_exit_mode="tp100", lookback_days=365):
     now_utc = dt.datetime.now(dt.timezone.utc)
     all_closed = []
     all_open = []
@@ -881,7 +935,7 @@ def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27"
         spec = HL_SPECS[sym]
         try:
             df, mark_px, _ = fetch_hyperliquid_1h(spec["ticker"], days=lookback_days)
-            c_tr, o_pos, p_ord, rad = evaluate_symbol_live(df, mark_px, spec, e1_max_risk=e1_max_risk)
+            c_tr, o_pos, p_ord, rad = evaluate_symbol_live(df, mark_px, spec, e1_max_risk=e1_max_risk, e1_exit_mode=e1_exit_mode)
             all_closed.extend(c_tr)
             all_open.extend(o_pos)
             all_pending.extend(p_ord)
@@ -897,9 +951,9 @@ def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27"
     shadow_30d = simulate_portfolio(all_closed, all_open, all_pending, capital, risk_pct, shadow_start)
 
     return dict(
-        version="v14-plus-2atr",
-        strategy_label="v14 強化版（第一套 2 倍箱體上限＋獨立風險槽）",
-        data_source="Hyperliquid 即時 1H 報價（黃金／白銀／納指）｜CME 微型期貨固定手續費",
+        version="v14-plus-live-1c",
+        strategy_label="v14 強化版（實盤修正版：第一套跨夜成交照算＋單口第一目標全平）",
+        data_source="Hyperliquid 即時 1H 報價（黃金／白銀／納指，已排除休市日）｜CME 微型期貨固定手續費",
         updated_at=now_utc.isoformat(),
         updated_at_tpe=now_utc.astimezone(TPE).strftime("%Y-%m-%d %H:%M:%S"),
         updated_at_ny=now_utc.astimezone(NY).strftime("%Y-%m-%d %H:%M:%S"),
@@ -908,6 +962,7 @@ def build_paper_snapshot(capital=10000.0, risk_pct=0.02, start_date="2026-12-27"
             risk_pct=round(risk_pct * 100, 2),
             start_date=start_date,
             e1_max_risk_atr=e1_max_risk,
+            e1_exit_mode=e1_exit_mode,
             symbols=["Gold", "Silver", "Nasdaq"],
         ),
         risk_warning=(
@@ -935,6 +990,7 @@ def main():
     ap.add_argument("--risk", type=float, default=0.02, help="Per-trade risk fraction (default 0.02 = 2%)")
     ap.add_argument("--start-date", type=str, default="2026-12-27", help="Paper account start date UTC YYYY-MM-DD")
     ap.add_argument("--e1-max-risk", type=float, default=2.0, help="E1 max consolidation width in ATR (default 2.0)")
+    ap.add_argument("--e1-exit-mode", type=str, default="tp100", choices=["tp100", "tp50"], help="E1 exit mode (default tp100 single-contract full exit)")
     ap.add_argument("--out", type=str, default="", help="Optional path to save snapshot JSON locally")
     ap.add_argument("--sync-url", type=str, default=os.environ.get("MANAGEMENT_ROOM_URL", ""), help="Website URL to sync snapshot")
     ap.add_argument("--api-key", type=str, default=os.environ.get("PAPER_SYNC_KEY", os.environ.get("MANAGEMENT_ROOM_API_KEY", "")), help="Sync or Admin API Key")
@@ -945,6 +1001,7 @@ def main():
         risk_pct=args.risk,
         start_date=args.start_date,
         e1_max_risk=args.e1_max_risk,
+        e1_exit_mode=args.e1_exit_mode,
     )
 
     live = snap["live"]["summary"]

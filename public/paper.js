@@ -239,7 +239,7 @@ function renderPaperView() {
                     <td>${p.entry_price}</td>
                     <td>${p.mark_price}</td>
                     <td>${p.current_stop}${p.be_armed ? ' <span class="pill pill-info">已保本</span>' : ''}</td>
-                    <td>${p.tp1 ? `T1:${p.tp1}${p.tp2 ? ` / T2:${p.tp2}` : ' / 追蹤'}` : '抱到美東收盤'}</td>
+                    <td>${p.tp1 ? `T1:${p.tp1}${p.tp2 ? ` / T2:${p.tp2}` : (p.exit_mode === 'tp100' ? '（全平）' : ' / 追蹤')}` : '抱到美東收盤'}</td>
                     <td class="${p.unrealized_usd >= 0 ? 'num-pos' : 'num-neg'}"><strong>${fmtUsd(p.unrealized_usd, true)}</strong> (${p.unrealized_R >= 0 ? '+' : ''}${p.unrealized_R}R)</td>
                   </tr>`
                   )
@@ -262,7 +262,7 @@ function renderPaperView() {
                     <td><span class="pill ${o.side > 0 ? 'pill-priority' : 'pill-danger'}">${esc(o.side_label)}</span></td>
                     <td><strong>${o.limit_price}</strong></td>
                     <td>${o.stop_price}</td>
-                    <td>${o.tp1 ?? '—'} / ${o.tp2 ?? '追蹤'}</td>
+                    <td>${o.tp1 ? (o.exit_mode === 'tp100' ? `${o.tp1}（全平）` : `${o.tp1} / ${o.tp2 ?? '追蹤'}`) : '—'}</td>
                     <td>${fmtUsd(o.notional_usd)}</td>
                     <td>${o.hours_left} 小時</td>
                   </tr>`

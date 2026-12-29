@@ -136,4 +136,5 @@ jobs:
             --risk "$RISK" \
             --start-date "$START_DATE" \
             --e1-max-risk 2.0 \
+            --e1-exit-mode tp100 \
             --sync-url "$MANAGEMENT_ROOM_URL"
