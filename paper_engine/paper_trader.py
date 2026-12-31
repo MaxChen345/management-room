@@ -374,6 +374,44 @@ def calc_perp_r(fills, side, entry, risk, spec, entry_is_maker):
     return float((gross - cost) / risk), float(cost / risk)
 
 
+def build_trade_chart(df, A, spec, *, start_i, end_i, box=None, signal=None, mss_level=None,
+                      entry=None, stop_price=None, current_stop=None, tp1=None, exit_info=None, caption=""):
+    """Build compact 1H OHLC + trade-annotation payload for interactive frontend K-line rendering."""
+    O, H, Lo, C = A
+    n = len(df)
+    dec = spec["price_decimals"]
+    i0 = max(0, int(start_i))
+    i1 = min(n - 1, int(end_i))
+    if i1 < i0:
+        i0, i1 = max(0, i1), min(n - 1, i0)
+    # Keep chart window compact (max ~90 bars even for 72h holds)
+    if i1 - i0 > 90:
+        i0 = i1 - 90
+    bars = [
+        [
+            df.t.iloc[k].isoformat(),
+            round(float(O[k]), dec),
+            round(float(H[k]), dec),
+            round(float(Lo[k]), dec),
+            round(float(C[k]), dec),
+        ]
+        for k in range(i0, i1 + 1)
+    ]
+    return dict(
+        price_decimals=dec,
+        bars=bars,
+        box=box,
+        signal=signal,
+        mss_level=round(float(mss_level), dec) if mss_level is not None else None,
+        entry=entry,
+        stop_price=round(float(stop_price), dec) if stop_price is not None else None,
+        current_stop=round(float(current_stop), dec) if current_stop is not None else None,
+        tp1=round(float(tp1), dec) if tp1 is not None else None,
+        exit=exit_info,
+        caption=caption,
+    )
+
+
 def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max_risk: float = 2.0, e1_exit_mode: str = "tp100"):
     """Run causal v14-Plus E1 & E2 on one symbol; return closed trades, open positions, pending orders, radar."""
     sym = spec["symbol"]
@@ -389,6 +427,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
     O, H, Lo, C = A
     n = len(df)
     last_bar = n - 1
+    chart_cutoff_ts = df.t.iloc[last_bar] - pd.Timedelta(days=45)
     loc_hr = ctx["loc_hr"]
     days = ctx["days"]
     m_arr = ctx["m"]
@@ -397,6 +436,33 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
     bias_e2 = ctx["emaH4_dead"]
     atr1 = V12.atr14(H, Lo, C)
     tick = spec["tick"]
+    dec = spec["price_decimals"]
+
+    def make_e1_box(su):
+        z0 = max(0, int(su["z0"]))
+        z1 = min(last_bar, int(su["z1"]))
+        return dict(
+            kind="sr3_box",
+            label="突破前盤整箱體",
+            start_time=df.t.iloc[z0].isoformat(),
+            end_time=df.t.iloc[z1].isoformat(),
+            high=round(float(su["zone_hi"]), dec),
+            low=round(float(su["zone_lo"]), dec),
+        )
+
+    def make_e2_box(ei_idx, x_rec):
+        day_d = days[ei_idx]
+        asia_idx = [k for k in range(max(0, ei_idx - 24), ei_idx + 1) if days[k] == day_d and m_arr[k] < V12.ASIA_END]
+        a0 = asia_idx[0] if asia_idx else max(0, ei_idx - 8)
+        a1 = asia_idx[-1] if asia_idx else max(0, ei_idx - 1)
+        return a0, dict(
+            kind="asian_range",
+            label="亞洲盤區間（美東 18:00–02:00）",
+            start_time=df.t.iloc[a0].isoformat(),
+            end_time=df.t.iloc[a1].isoformat(),
+            high=round(float(x_rec["AH"]), dec),
+            low=round(float(x_rec["AL"]), dec),
+        )
 
     closed_trades = []
     open_positions = []
@@ -428,7 +494,21 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
         # Case A: Brand-new setup on the very latest closed bar -> active pending limit order!
         tp2_val = None if e1_exit_mode == "tp100" else (round(float(tg["tp2"]), spec["price_decimals"]) if tg["tp2"] else None)
         tp2_rr_val = None if e1_exit_mode == "tp100" else (round(float(tg["tp2_rr"]), 2) if tg["tp2_rr"] else None)
+        dir_zh = "做多" if s > 0 else "做空"
         if p0 == n:
+            chart_obj = build_trade_chart(
+                df, A, spec,
+                start_i=min(int(su["z0"]), j) - 8,
+                end_i=last_bar,
+                box=make_e1_box(su),
+                signal=dict(time=df.t.iloc[j].isoformat(), price=round(float(C[j]), dec), label="結構突破訊號 K"),
+                mss_level=su["level"],
+                entry=dict(time=place_ts.isoformat(), price=round(float(su["limit"]), dec), is_pending=True),
+                stop_price=su["stop"],
+                current_stop=su["stop"],
+                tp1=tg["tp1"],
+                caption=f"第一套 1 小時結構突破待成交掛單（{spec['zh_name']}{dir_zh}）：於盤整箱體邊緣掛限價 {round(float(su['limit']), dec)}，停損 {round(float(su['stop']), dec)}，第一目標全平 {round(float(tg['tp1']), dec) if tg['tp1'] else '—'}（24 小時內有效）。",
+            )
             pending_orders.append(
                 dict(
                     id=f"E1-{sym}-{df.t.iloc[j].strftime('%Y%m%d%H')}",
@@ -437,7 +517,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh,
                     limit_price=round(float(su["limit"]), spec["price_decimals"]),
                     stop_price=round(float(su["stop"]), spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
@@ -450,6 +530,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     expires_at=(place_ts + pd.Timedelta(hours=24)).isoformat(),
                     hours_left=24,
                     mark_price=round(mark_price, spec["price_decimals"]),
+                    chart=chart_obj,
                 )
             )
             continue
@@ -485,6 +566,19 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
         if stt == "expired" and (p0 + 24 - 1) > last_bar:
             hrs_used = (last_bar - p0) + 1
             hrs_left = max(1, 24 - hrs_used)
+            chart_obj = build_trade_chart(
+                df, A, spec,
+                start_i=min(int(su["z0"]), j) - 8,
+                end_i=last_bar,
+                box=make_e1_box(su),
+                signal=dict(time=df.t.iloc[j].isoformat(), price=round(float(C[j]), dec), label="結構突破訊號 K"),
+                mss_level=su["level"],
+                entry=dict(time=place_ts.isoformat(), price=round(lim, dec), is_pending=True),
+                stop_price=stp,
+                current_stop=stp,
+                tp1=tg["tp1"],
+                caption=f"第一套 1 小時結構突破待成交掛單（{spec['zh_name']}{dir_zh}）：限價 {round(lim, dec)} 等待回踩中（剩餘 {int(hrs_left)} 小時），停損 {round(stp, dec)}，第一目標全平 {round(float(tg['tp1']), dec) if tg['tp1'] else '—'}。",
+            )
             pending_orders.append(
                 dict(
                     id=f"E1-{sym}-{df.t.iloc[j].strftime('%Y%m%d%H')}",
@@ -493,7 +587,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh,
                     limit_price=round(lim, spec["price_decimals"]),
                     stop_price=round(stp, spec["price_decimals"]),
                     tp1=round(float(tg["tp1"]), spec["price_decimals"]) if tg["tp1"] else None,
@@ -506,6 +600,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     expires_at=(place_ts + pd.Timedelta(hours=24)).isoformat(),
                     hours_left=int(hrs_left),
                     mark_price=round(mark_price, spec["price_decimals"]),
+                    chart=chart_obj,
                 )
             )
             continue
@@ -542,6 +637,19 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
             if res["fills"]:
                 realized_R, _ = calc_perp_r(res["fills"], s, entry, risk, spec, entry_is_maker=True)
             unr_R = float(res["rem"] * s * (mark_price - entry) / risk)
+            chart_obj = build_trade_chart(
+                df, A, spec,
+                start_i=min(int(su["z0"]), j) - 8,
+                end_i=last_bar,
+                box=make_e1_box(su),
+                signal=dict(time=df.t.iloc[j].isoformat(), price=round(float(C[j]), dec), label="結構突破訊號 K"),
+                mss_level=su["level"],
+                entry=dict(time=fill_ts.isoformat(), price=round(entry, dec), is_pending=False),
+                stop_price=stp,
+                current_stop=res["cur_stop"],
+                tp1=tg["tp1"],
+                caption=f"第一套 1 小時結構突破持倉中（{spec['zh_name']}{dir_zh}）：限價回踩成交於 {round(entry, dec)}，目前停損 {round(res['cur_stop'], dec)}，第一目標全平 {round(float(tg['tp1']), dec) if tg['tp1'] else '—'}。",
+            )
             open_positions.append(
                 dict(
                     id=f"E1-{sym}-{fill_ts.strftime('%Y%m%d%H')}",
@@ -550,7 +658,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh,
                     entry_price=round(entry, spec["price_decimals"]),
                     initial_stop=round(stp, spec["price_decimals"]),
                     current_stop=round(res["cur_stop"], spec["price_decimals"]),
@@ -568,11 +676,28 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     risk_dist=float(risk),
                     entry_time=fill_ts.isoformat(),
                     max_exit_time=(fill_ts + pd.Timedelta(hours=V12.HOLD)).isoformat(),
+                    chart=chart_obj,
                 )
             )
         else:
             R_net, fee_R = calc_perp_r(res["fills"], s, entry, risk, spec, entry_is_maker=True)
             exit_px = sum(fr * (px_s * s) for fr, px_s, _, _ in res["fills"])
+            chart_obj = None
+            if fill_ts >= chart_cutoff_ts:
+                chart_obj = build_trade_chart(
+                    df, A, spec,
+                    start_i=min(int(su["z0"]), j) - 8,
+                    end_i=res["xi"] + 6,
+                    box=make_e1_box(su),
+                    signal=dict(time=df.t.iloc[j].isoformat(), price=round(float(C[j]), dec), label="結構突破訊號 K"),
+                    mss_level=su["level"],
+                    entry=dict(time=fill_ts.isoformat(), price=round(entry, dec), is_pending=False),
+                    stop_price=stp,
+                    current_stop=res["cur_stop"],
+                    tp1=tg["tp1"],
+                    exit_info=dict(time=df.t.iloc[res["xi"]].isoformat(), price=round(float(exit_px), dec), why=res["why"]),
+                    caption=f"第一套 1 小時結構突破回踩（{spec['zh_name']}{dir_zh}）：回踩盤整區限價進場於 {round(entry, dec)}，停損 {round(stp, dec)}，最終出場價 {round(float(exit_px), dec)}（結果 {R_net:+.2f} 倍風險）。",
+                )
             closed_trades.append(
                 dict(
                     id=f"E1-{sym}-{fill_ts.strftime('%Y%m%d%H')}",
@@ -581,7 +706,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh,
                     entry_price=round(entry, spec["price_decimals"]),
                     exit_price=round(float(exit_px), spec["price_decimals"]),
                     stop_price=round(stp, spec["price_decimals"]),
@@ -595,6 +720,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     date=str(days[fill]),
                     entry_time=fill_ts.isoformat(),
                     exit_time=df.t.iloc[res["xi"]].isoformat(),
+                    chart=chart_obj,
                 )
             )
 
@@ -646,10 +772,23 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
             base_rule="be2", fix_oi_bug=True, reached_data_end_open=still_running,
         )
         ent_ts = df.t.iloc[ei]
+        dir_zh2 = "做多" if s > 0 else "做空"
         if res["is_open"]:
             unr_R = float(s * (mark_price - entry) / risk)
             ny_day = days[ei]
             eod_ts = pd.Timestamp(dt.datetime(ny_day.year, ny_day.month, ny_day.day, 16, 0, tzinfo=NY)).tz_convert("UTC")
+            a0, e2_box = make_e2_box(ei, x)
+            chart_obj = build_trade_chart(
+                df, A, spec,
+                start_i=a0 - 6,
+                end_i=last_bar,
+                box=e2_box,
+                signal=dict(time=df.t.iloc[si].isoformat(), price=round(float(C[si]), dec), label="強勢突破訊號 K"),
+                entry=dict(time=ent_ts.isoformat(), price=round(entry, dec), is_pending=False),
+                stop_price=stop,
+                current_stop=res["cur_stop"],
+                caption=f"第二套 1 小時亞洲盤順勢突破持倉中（{spec['zh_name']}{dir_zh2}）：突破亞洲盤區間後於隔根開盤 {round(entry, dec)} 進場，目前停損 {round(res['cur_stop'], dec)}，賺滿 +2 倍推保本、抱至美東下午 4 點收盤。",
+            )
             open_positions.append(
                 dict(
                     id=f"E2-{sym}-{ent_ts.strftime('%Y%m%d%H')}",
@@ -658,7 +797,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh2,
                     entry_price=round(entry, spec["price_decimals"]),
                     initial_stop=round(stop, spec["price_decimals"]),
                     current_stop=round(res["cur_stop"], spec["price_decimals"]),
@@ -675,12 +814,28 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     risk_dist=float(risk),
                     entry_time=ent_ts.isoformat(),
                     max_exit_time=eod_ts.isoformat(),
+                    chart=chart_obj,
                 )
             )
         else:
             why = "eod" if res["why"] == "time" else res["why"]
             R_net, fee_R = calc_perp_r(res["fills"], s, entry, risk, spec, entry_is_maker=False)
             exit_px = sum(fr * (px_s * s) for fr, px_s, _, _ in res["fills"])
+            chart_obj = None
+            if ent_ts >= chart_cutoff_ts:
+                a0, e2_box = make_e2_box(ei, x)
+                chart_obj = build_trade_chart(
+                    df, A, spec,
+                    start_i=a0 - 6,
+                    end_i=res["xi"] + 6,
+                    box=e2_box,
+                    signal=dict(time=df.t.iloc[si].isoformat(), price=round(float(C[si]), dec), label="強勢突破訊號 K"),
+                    entry=dict(time=ent_ts.isoformat(), price=round(entry, dec), is_pending=False),
+                    stop_price=stop,
+                    current_stop=res["cur_stop"],
+                    exit_info=dict(time=df.t.iloc[res["xi"]].isoformat(), price=round(float(exit_px), dec), why=why),
+                    caption=f"第二套 1 小時亞洲盤順勢突破（{spec['zh_name']}{dir_zh2}）：美東 04:00 後出現強勢突破訊號，於隔根開盤 {round(entry, dec)} 進場、停損 {round(stop, dec)}，最終出場價 {round(float(exit_px), dec)}（結果 {R_net:+.2f} 倍風險）。",
+                )
             closed_trades.append(
                 dict(
                     id=f"E2-{sym}-{ent_ts.strftime('%Y%m%d%H')}",
@@ -689,7 +844,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     zh_name=spec["zh_name"],
                     ticker=spec["ticker"],
                     side=s,
-                    side_label="做多" if s > 0 else "做空",
+                    side_label=dir_zh2,
                     entry_price=round(entry, spec["price_decimals"]),
                     exit_price=round(float(exit_px), spec["price_decimals"]),
                     stop_price=round(stop, spec["price_decimals"]),
@@ -702,6 +857,7 @@ def evaluate_symbol_live(df: pd.DataFrame, mark_price: float, spec: dict, e1_max
                     date=str(days[ei]),
                     entry_time=ent_ts.isoformat(),
                     exit_time=df.t.iloc[res["xi"]].isoformat(),
+                    chart=chart_obj,
                 )
             )
 
@@ -913,12 +1069,18 @@ def simulate_portfolio(closed_trades, open_positions, pending_orders, init_capit
         by_symbol=by_symbol,
     )
 
+    closed_newest_first = list(reversed(ledger))
+    # Keep chart OHLC slices only on newest 20 closed trades so D1 snapshot stays compact
+    for idx_c, row_c in enumerate(closed_newest_first):
+        if idx_c >= 20 and "chart" in row_c:
+            row_c["chart"] = None
+
     return dict(
         start_utc=start_utc.isoformat(),
         summary=summary,
         open_positions=sized_open,
         pending_orders=sized_pending,
-        closed_trades=list(reversed(ledger)),  # newest first for UI display
+        closed_trades=closed_newest_first,  # newest first for UI display
         equity_curve=curve,
     )
 
